@@ -136,7 +136,8 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
   facultatives : `SONNET_QUOTA` (3), `SONNET_PERIOD` (`month`, `day` ou `total`), `ADMIN_USERS` (pseudos exemptés, vide).
 - **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
 - Le message « ExperimentalWarning: SQLite is an experimental feature » au démarrage est normal : c'est la base intégrée à Node, tu peux l'ignorer.
-- Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.
+- **Mot de passe oublié** : dans Railway → Variables, ajoute `RESET_USER` (le pseudo) et `RESET_PASSWORD` (le nouveau
+  mot de passe, 8 caractères minimum). Après le redéploiement, connecte-toi avec : il est appliqué une seule fois. Retire ensuite les deux variables.
 
 ## Développement
 
