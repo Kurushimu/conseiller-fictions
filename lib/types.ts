@@ -95,6 +95,9 @@ export interface RecommendResult {
   /** Une œuvre de sa liste « À voir / lire » qui colle à l'envie, rappelée à part (titre du journal). */
   rappel_liste: string | null;
   exclus: string[]; // titres écartés par les garde-fous (pour transparence)
+  /** « premium » (Sonnet, dans le quota) ou « eco » (Haiku, quota épuisé), et ce qu'il reste du quota. Ajouté par la route. */
+  mode?: "premium" | "eco";
+  quota?: { quota: number; restantes: number; illimite: boolean; periode: "month" | "day" | "total" };
   usage: {
     input: number;
     cache_read: number;

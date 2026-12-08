@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/api";
 import { discuter, type MessageChat } from "@/lib/chat";
 import { getProfile, listJournal, logReco, recentRecoTitles, recosToday } from "@/lib/db";
 import { ConseillerError, recommend } from "@/lib/recommend";
+import { modelePour, quotaPremium } from "@/lib/quota";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
@@ -36,8 +37,10 @@ export async function POST(req: Request) {
       if (recosToday(user.id) >= LIMITE) {
         note = `Tu as atteint la limite de ${LIMITE} recos pour aujourd'hui. Reviens demain !`;
       } else {
-        reco = await recommend(getProfile(user.id), listJournal(user.id), r.recommandation, recentRecoTitles(user.id));
-        logReco(user.id, r.recommandation, reco);
+        const { model, premium } = modelePour(user);
+        const res = await recommend(getProfile(user.id), listJournal(user.id), r.recommandation, recentRecoTitles(user.id), model);
+        logReco(user.id, r.recommandation, res, premium);
+        reco = { ...res, mode: premium ? ("premium" as const) : ("eco" as const), quota: quotaPremium(user) };
       }
     }
     return NextResponse.json({ ...r, reco, note });

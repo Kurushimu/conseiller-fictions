@@ -8,7 +8,9 @@ import { findTitle, movieCollection, watchProviders } from "./tmdb";
 import type { JournalEntry, Profile, Recommendation, RecommendResult } from "./types";
 
 // Sonnet 5.5 pour les recommandations (choix du projet). Haiku 5.5 viendra plus tard pour le « mode éco ».
-const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+export const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+/** Mode éco : quand le quota de recos premium est épuisé. */
+export const MODEL_ECO = process.env.CLAUDE_MODEL_ECO || "claude-haiku-5-5";
 
 const CandidatSchema = z.object({
   slot: z.enum(["sure", "a_cote", "pari"]),
@@ -46,7 +48,7 @@ const getClient = () => (client ??= new Anthropic());
 
 export class ConseillerError extends Error {}
 
-async function askClaude(profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[], recents: string[]) {
+async function askClaude(model: string, profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[], recents: string[]) {
   const today = new Date().toLocaleDateString("fr-BE", { day: "numeric", month: "long", year: "numeric" });
   let userText = `Date du jour : ${today}.\n\nMon envie du moment :\n${envie}`;
   if (recents.length) {
@@ -56,13 +58,14 @@ async function askClaude(profile: Profile, journal: JournalEntry[], envie: strin
     userText += `\n\nNe propose pas ces titres, déjà écartés : ${deja_ecartes.join(" ; ")}.`;
   }
 
+  const eco = model === MODEL_ECO;
   const response = await getClient().beta.messages.parse({
-    model: MODEL,
+    model,
     max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    // Si un filtre de sécurité refuse à tort, l'API relance sur un modèle de secours.
-    fallbacks: "default",
-    output_config: { effort: "high", format: betaZodOutputFormat(ReponseSchema) },
+    // Si un filtre de sécurité refuse à tort, l'API relance sur un modèle de secours
+    // (pas proposé pour Haiku : en mode éco, on s'en passe).
+    ...(eco ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+    output_config: { effort: eco ? "medium" : "high", format: betaZodOutputFormat(ReponseSchema) },
     system: [
       // Les deux blocs sont mis en cache : on ne paie plein tarif que la partie qui change (l'envie).
       { type: "text", text: SYSTEM_ROLE, cache_control: { type: "ephemeral" } },
@@ -81,7 +84,7 @@ async function askClaude(profile: Profile, journal: JournalEntry[], envie: strin
   const secours = (response.usage.iterations ?? []).find((i) => i.type === "fallback_message");
   const modele = secours && "model" in secours ? String(secours.model) : String(response.model);
   console.log(
-    `[conseiller] modèle demandé ${MODEL}, a répondu : ${modele}${secours ? " (FALLBACK)" : ""} · ` +
+    `[conseiller] modèle demandé ${model}, a répondu : ${modele}${secours ? " (FALLBACK)" : ""} · ` +
       `tokens entrée ${response.usage.input_tokens}, cache lu ${response.usage.cache_read_input_tokens ?? 0}, ` +
       `cache écrit ${response.usage.cache_creation_input_tokens ?? 0}, sortie ${response.usage.output_tokens}`,
   );
@@ -141,7 +144,7 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat; _co
   return rec;
 }
 
-export async function recommend(profile: Profile, journal: JournalEntry[], envie: string, recents: string[] = []): Promise<RecommendResult> {
+export async function recommend(profile: Profile, journal: JournalEntry[], envie: string, recents: string[] = [], model: string = MODEL): Promise<RecommendResult> {
   const usage: RecommendResult["usage"] = {
     input: 0,
     cache_read: 0,
@@ -159,7 +162,7 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
 
   // Au plus 2 appels : le second seulement si les garde-fous ont vidé une case.
   for (let essai = 0; essai < 2 && retenus.size < SLOTS.length; essai++) {
-    const { data, usage: u, modele, fallback } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents);
+    const { data, usage: u, modele, fallback } = await askClaude(model, profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents);
     if (!usage.modeles.includes(modele)) usage.modeles.push(modele);
     usage.fallback ||= fallback;
     const cout = coutAppel(modele, u);

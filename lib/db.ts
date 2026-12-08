@@ -82,6 +82,12 @@ export function getDb(): DatabaseSync {
   // Profil de goûts guidé (JSON), ajouté après coup.
   const colsProfil = (db.prepare("PRAGMA table_info(profile)").all() as unknown as { name: string }[]).map((c) => c.name);
   if (!colsProfil.includes("prefs")) db.exec("ALTER TABLE profile ADD COLUMN prefs TEXT");
+  // Recos premium (Sonnet) ou éco (Haiku), pour le quota mensuel.
+  const colsReco = (db.prepare("PRAGMA table_info(reco_history)").all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!colsReco.includes("premium")) {
+    // Les recos d'avant le quota ne comptent pas : chacun démarre avec ses 3 recos premium.
+    db.exec("ALTER TABLE reco_history ADD COLUMN premium INTEGER NOT NULL DEFAULT 0");
+  }
   db.exec("PRAGMA foreign_keys = ON");
   return db;
 }
@@ -280,8 +286,10 @@ export function saveProfile(userId: number, p: Profile) {
 
 // ---------- Historique et quota ----------
 
-export function logReco(userId: number, envie: string, resultat: unknown) {
-  getDb().prepare("INSERT INTO reco_history (user_id, envie, resultat) VALUES (?, ?, ?)").run(userId, envie, JSON.stringify(resultat));
+export function logReco(userId: number, envie: string, resultat: unknown, premium = true) {
+  getDb()
+    .prepare("INSERT INTO reco_history (user_id, envie, resultat, premium) VALUES (?, ?, ?, ?)")
+    .run(userId, envie, JSON.stringify(resultat), premium ? 1 : 0);
 }
 
 export function recosToday(userId: number): number {

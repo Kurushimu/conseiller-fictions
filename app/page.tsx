@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AvisRapide, nomModele, RecoCard } from "@/components/RecoCard";
+import { AvisRapide, ModeBadge, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
 import { api } from "@/lib/client";
 import { prefsRemplies } from "@/lib/prefs";
 import type { Profile, Recommendation, RecommendResult } from "@/lib/types";
@@ -68,6 +68,7 @@ export default function Home() {
   const [result, setResult] = useState<RecommendResult | null>(null);
   const [mine, setMine] = useState<string[]>([]);
   const [aConfigurer, setAConfigurer] = useState(false);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
 
   useEffect(() => {
     api<Profile>("/api/profile").then(
@@ -77,6 +78,7 @@ export default function Home() {
       },
       () => {},
     );
+    api<QuotaInfo>("/api/quota").then(setQuota, () => {});
   }, []);
 
   function toggle(chip: string) {
@@ -88,7 +90,9 @@ export default function Home() {
     setError(null);
     setResult(null);
     try {
-      setResult(await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie }) }));
+      const r = await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie }) });
+      setResult(r);
+      if (r.quota) setQuota(r.quota);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -121,6 +125,7 @@ export default function Home() {
       <button onClick={submit} disabled={loading || !envie.trim()} style={{ width: "100%" }}>
         {loading ? (<><span className="spinner" />Le conseiller réfléchit…</>) : "Trouve-moi quelque chose"}
       </button>
+      {!loading && <QuotaLigne q={quota} />}
       {loading && <p className="muted" style={{ textAlign: "center" }}>Ça prend souvent 20 à 40 secondes.</p>}
       {error && <p className="error">{error}</p>}
 
@@ -146,6 +151,7 @@ export default function Home() {
           )}
           <p className="attrib">
             {nomModele(result.usage.modeles)}
+            <ModeBadge mode={result.mode} />
             {result.usage.fallback && " (modèle de secours utilisé)"} ·{" "}
             {(result.usage.input + result.usage.cache_read + result.usage.cache_write + result.usage.output).toLocaleString("fr-BE")} tokens
             {result.usage.cout_usd !== null && ` · ≈ ${result.usage.cout_usd.toLocaleString("fr-BE", { maximumFractionDigits: 3 })} $`}

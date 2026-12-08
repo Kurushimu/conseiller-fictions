@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RecoCard } from "@/components/RecoCard";
+import { ModeBadge, QuotaLigne, RecoCard } from "@/components/RecoCard";
 import { api } from "@/lib/client";
 import { MOTIFS_ARRET, type MotifArret, type Profile, type RecommendResult } from "@/lib/types";
 
@@ -160,10 +160,12 @@ export default function Discuter() {
             {m.note && <p className="muted">{m.note}</p>}
             {m.reco && (
               <div style={{ whiteSpace: "normal" }}>
+                <ModeBadge mode={m.reco.mode} />
                 {m.reco.mot_du_conseiller && <p>{m.reco.mot_du_conseiller}</p>}
                 {m.reco.recommandations.map((r) => (
                   <RecoCard key={r.slot + r.titre_vf} r={r} mine={mine} />
                 ))}
+                {m.reco.quota && <QuotaLigne q={m.reco.quota} />}
                 {m.reco.rappel_liste && <p>📌 Dans ta liste « À voir », ça colle aussi : {m.reco.rappel_liste}</p>}
               </div>
             )}

@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/api";
 import { getProfile, listJournal, logReco, recentRecoTitles, recosToday } from "@/lib/db";
 import { ConseillerError, recommend } from "@/lib/recommend";
 import { syncLetterboxd } from "@/lib/letterboxd";
+import { modelePour, quotaPremium } from "@/lib/quota";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
@@ -30,9 +31,11 @@ export async function POST(req: Request) {
     const pseudo = getProfile(user.id).prefs.letterboxd;
     if (pseudo) await syncLetterboxd(user.id, pseudo).catch((e) => console.error("Synchro Letterboxd :", e));
     await linkJournalAtMost(user.id, 8000);
-    const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim(), recentRecoTitles(user.id));
-    logReco(user.id, envie.trim(), result);
-    return NextResponse.json(result);
+    // Recos premium (Sonnet) dans le quota, puis mode éco (Haiku).
+    const { model, premium } = modelePour(user);
+    const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim(), recentRecoTitles(user.id), model);
+    logReco(user.id, envie.trim(), result, premium);
+    return NextResponse.json({ ...result, mode: premium ? "premium" : "eco", quota: quotaPremium(user) });
   } catch (err) {
     console.error(err);
     let message = "Erreur inattendue, réessaie.";

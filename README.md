@@ -129,6 +129,9 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
   sur une base temporaire). Les œuvres vues vont dans le journal ; à 50, le profil est mis à jour.
 - **Discuter** : Claude Haiku 5.5 comprend ce que tu racontes et propose des cartes à valider pour le journal
   (environ 0,001 $ par message, mesuré avec `scripts/simule-discussion.ts`) ; une demande de reco passe par Sonnet.
+- **Recos premium puis mode éco** : 3 recos Sonnet par mois et par compte, ensuite Claude Haiku 5.5
+  (environ 0,004 $ la reco au lieu de 0,03 à 0,07 $, mesuré avec `scripts/simule-reco-eco.ts`). Variables Railway
+  facultatives : `SONNET_QUOTA` (3), `SONNET_PERIOD` (`month`, `day` ou `total`), `ADMIN_USERS` (pseudos exemptés, vide).
 - **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
 - Le message « ExperimentalWarning: SQLite is an experimental feature » au démarrage est normal : c'est la base intégrée à Node, tu peux l'ignorer.
 - Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.

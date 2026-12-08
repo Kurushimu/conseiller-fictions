@@ -223,3 +223,32 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
     </div>
   );
 }
+
+export type QuotaInfo = { quota: number; restantes: number; illimite: boolean; periode: "month" | "day" | "total" };
+
+const PERIODE: Record<QuotaInfo["periode"], string> = { month: "ce mois-ci", day: "aujourd'hui", total: "" };
+
+/** « ✨ 2/3 recos premium restantes » ou « 🌱 Mode éco ». */
+export function QuotaLigne({ q }: { q: QuotaInfo | null }) {
+  if (!q || q.illimite) return null;
+  return q.restantes > 0 ? (
+    <p className="muted" style={{ textAlign: "center" }}>
+      ✨ {q.restantes}/{q.quota} reco{q.quota > 1 ? "s" : ""} premium (Sonnet) restante{q.restantes > 1 ? "s" : ""} {PERIODE[q.periode]}, ensuite mode
+      éco (Haiku).
+    </p>
+  ) : (
+    <p className="muted" style={{ textAlign: "center" }}>
+      🌱 <strong>Mode éco</strong> : tes {q.quota} recos premium {PERIODE[q.periode]} sont utilisées, le conseiller passe sur Haiku (plus
+      rapide, un peu moins fin).
+    </p>
+  );
+}
+
+export function ModeBadge({ mode }: { mode?: "premium" | "eco" }) {
+  if (!mode) return null;
+  return (
+    <span className="tag" style={{ marginLeft: 6 }}>
+      {mode === "eco" ? "🌱 Mode éco" : "✨ Premium"}
+    </span>
+  );
+}
