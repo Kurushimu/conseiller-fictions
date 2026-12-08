@@ -4,12 +4,15 @@ import type { Disponibilite, Provider } from "./types";
 const BASE = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p";
 
+// Tolère un espace collé par erreur avant ou après la clé dans .env.local.
+const tmdbKey = () => process.env.TMDB_API_KEY?.trim() ?? "";
+
 export function tmdbConfigured(): boolean {
-  return Boolean(process.env.TMDB_API_KEY);
+  return Boolean(tmdbKey());
 }
 
 async function get<T>(pathname: string, params: Record<string, string | number | undefined> = {}): Promise<T | null> {
-  const key = process.env.TMDB_API_KEY;
+  const key = tmdbKey();
   if (!key) return null;
   const url = new URL(BASE + pathname);
   for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, String(v));
