@@ -89,21 +89,29 @@ et remplissent leur profil.
 ## 2. Mettre l'appli en ligne pour tes amis
 
 Il faut un hébergeur qui garde le fichier de la base entre deux redémarrages.
-[Railway](https://railway.com) est le plus simple (formule Hobby, environ 5 $ par mois) :
+[Railway](https://railway.com) est le plus simple : formule **Hobby à 5 $ par mois**, qui inclut 5 $
+de consommation (une petite appli comme celle-ci reste en général dedans ; tarifs sur
+[railway.com/pricing](https://railway.com/pricing)). Le fichier `railway.json` du projet règle déjà
+la commande de démarrage et la vérification de santé.
 
-1. Connecte-toi sur Railway avec ton compte GitHub, *New Project → Deploy from GitHub repo*,
-   choisis `conseiller-fictions`.
-2. Dans le service, onglet **Variables** : ajoute les mêmes variables que dans ton `.env.local`,
-   plus `DB_PATH=/data/conseiller.db`.
+0. **Ton journal en ligne** : sur ton PC, `npm run export -- ton-pseudo` (Windows : `npm.cmd run export -- ton-pseudo`)
+   copie ton profil et ton journal actuels dans `data/seed.json`. Puis `git add data/seed.json`,
+   `git commit -m "Mon journal"` et `git push`.
+1. Connecte-toi sur Railway avec ton compte GitHub, choisis la formule Hobby, puis
+   *New Project → Deploy from GitHub repo* et choisis `conseiller-fictions`.
+2. Dans le service, onglet **Variables** : ajoute une par une
+   `ANTHROPIC_API_KEY`, `TMDB_API_KEY`, `SESSION_SECRET`, `INVITE_CODE`, `DAILY_LIMIT`, `WATCH_REGION`
+   (mêmes valeurs que ton `.env.local`), plus `DB_PATH=/data/conseiller.db` et
+   `SEED_USERNAME=ton-pseudo`.
 3. Clic droit sur le service → **Attach Volume**, point de montage `/data`
    (c'est là que vit la base : comptes, profils, journaux).
 4. Onglet **Settings → Networking → Generate Domain** : c'est l'adresse à envoyer à tes amis,
    avec le code d'invitation.
-5. Pour ton propre journal en ligne : crée ton compte sur le site, puis lance
-   `npm run seed -- ton-pseudo` depuis le terminal du service sur Railway.
+5. Ouvre l'adresse et **crée ton compte avec exactement le pseudo de `SEED_USERNAME`** :
+   ton profil et ton journal de `data/seed.json` y sont copiés automatiquement. Tes amis, eux,
+   partent d'un compte vide et sont invités à configurer leur profil de goûts.
 
 Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
-
 ---
 
 ## Bon à savoir
