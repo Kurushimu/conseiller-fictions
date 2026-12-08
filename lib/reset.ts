@@ -18,7 +18,8 @@ export function motDePasseReset(): string | null {
 }
 
 export function appliquerReset(): EtatReset {
-  const user = process.env.RESET_USER?.trim();
+  // Sans RESET_USER, c'est le compte propriétaire (SEED_USERNAME) qu'on réinitialise.
+  const user = process.env.RESET_USER?.trim() || process.env.SEED_USERNAME?.trim();
   const mdp = motDePasseReset();
   if (!user || !mdp) return { actif: false };
   const empreinte = crypto.createHash("sha256").update(`${user.toLowerCase()}\n${mdp}`).digest("hex");

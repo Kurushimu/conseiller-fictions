@@ -4,7 +4,7 @@ import { appliquerReset } from "@/lib/reset";
 export const runtime = "nodejs";
 
 const MESSAGES = {
-  inactif: "Aucune réinitialisation en cours : RESET_USER ou RESET_PASSWORD est absent (ou le redéploiement n'est pas encore fait).",
+  inactif: "Aucune réinitialisation en cours : RESET_PASSWORD est absent (ou le redéploiement n'est pas encore fait).",
   applique: "Mot de passe réinitialisé. Connecte-toi avec le nouveau, puis retire RESET_USER et RESET_PASSWORD de Railway.",
   deja_applique: "Déjà appliqué : connecte-toi avec le mot de passe de RESET_PASSWORD, puis retire les deux variables de Railway.",
   compte_introuvable: "Aucun compte ne porte le pseudo indiqué dans RESET_USER. Vérifie l'orthographe.",
