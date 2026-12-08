@@ -121,6 +121,9 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
 - **TMDB** : la clé gratuite est réservée à un usage non commercial. C'est OK pour ce test gratuit entre amis ;
   il faudra une licence commerciale avant de faire payer. L'appli affiche le logo TMDB, la mention
   « not endorsed or certified » et le crédit JustWatch, comme demandé par TMDB.
+- **Letterboxd** (écran Profil) : importe le ZIP de *Settings → Data → Export your data* (films vus, notes
+  converties sur 10, watchlist en « À voir / lire »). Avec ton pseudo, le flux RSS public est relu avant chaque
+  demande (au plus toutes les 6 h) ; il ne contient que tes ~50 dernières activités, d'où l'import complet au départ.
 - **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
 - Le message « ExperimentalWarning: SQLite is an experimental feature » au démarrage est normal : c'est la base intégrée à Node, tu peux l'ignorer.
 - Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.

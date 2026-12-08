@@ -40,9 +40,10 @@ export interface Prefs {
   formats: string[]; // formats préférés
   rythme: string; // binge, demi-binge, hebdo, indifférent
   refus: string; // ce qu'il refuse (ex. : pas d'animé japonais en série)
+  letterboxd: string; // pseudo Letterboxd, pour synchroniser le flux public
 }
 
-export const PREFS_VIDES: Prefs = { aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "" };
+export const PREFS_VIDES: Prefs = { aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "", letterboxd: "" };
 
 export interface Profile {
   texte: string;

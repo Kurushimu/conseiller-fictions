@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
 import { getProfile, listJournal, logReco, recentRecoTitles, recosToday } from "@/lib/db";
 import { ConseillerError, recommend } from "@/lib/recommend";
-import { linkJournal } from "@/lib/tmdbLink";
+import { syncLetterboxd } from "@/lib/letterboxd";
+import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -25,7 +26,10 @@ export async function POST(req: Request) {
   }
   try {
     // Rattache à TMDB ce qui ne l'est pas encore (rapide : chaque entrée n'est cherchée qu'une fois).
-    await linkJournal(user.id);
+    // Récupère les derniers films notés sur Letterboxd (au plus toutes les 6 h ; un échec ne bloque pas la reco).
+    const pseudo = getProfile(user.id).prefs.letterboxd;
+    if (pseudo) await syncLetterboxd(user.id, pseudo).catch((e) => console.error("Synchro Letterboxd :", e));
+    await linkJournalAtMost(user.id, 8000);
     const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim(), recentRecoTitles(user.id));
     logReco(user.id, envie.trim(), result);
     return NextResponse.json(result);

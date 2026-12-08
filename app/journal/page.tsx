@@ -117,7 +117,8 @@ export default function Journal() {
   return (
     <>
       <h1>Mon journal</h1>
-      <p className="sub">Ce que tu as vu, lu, commencé ou envie de découvrir. Le conseiller s&apos;en sert à chaque demande.</p>
+      <p className="sub">Ce que tu as vu, lu, commencé ou envie de découvrir. Le conseiller s&apos;en sert à chaque demande.{" "}
+        <a href="/profil#letterboxd">Importer depuis Letterboxd</a></p>
       {nbIntrouvables > 0 && (
         <p className="muted">
           ⚠️ {nbIntrouvables} œuvre(s) pas trouvée(s) sur TMDB : le conseiller risque de te les reproposer.

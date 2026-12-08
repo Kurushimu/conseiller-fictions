@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
 import { addJournal, listJournal } from "@/lib/db";
-import { linkJournal } from "@/lib/tmdbLink";
+import { linkJournalAtMost } from "@/lib/tmdbLink";
 import { STATUTS, type JournalInput } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -20,6 +20,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Titre, catégorie et statut sont obligatoires." }, { status: 400 });
   }
   const id = addJournal(user.id, { ...body, titre: body.titre.trim() });
-  await linkJournal(user.id);
+  await linkJournalAtMost(user.id, 8000);
   return NextResponse.json({ id });
 }

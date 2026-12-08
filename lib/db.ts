@@ -148,7 +148,8 @@ const RANG_STATUT: Record<string, number> = { Vu: 6, Lu: 6, Abandonné: 5, "En c
 /** Même œuvre : même fiche TMDB, sinon même titre (normalisé) dans la même catégorie. */
 function cleDoublon(e: JournalEntry): string {
   if (e.tmdb_id && e.tmdb_media) return `${e.tmdb_media}:${e.tmdb_id}`;
-  return `${e.categorie}:${normalize(e.titre)}`;
+  // L'année entre parenthèses compte : « Dune (1984) » et « Dune (2021) » ne sont pas la même œuvre.
+  return `${e.categorie}:${normalize(e.titre)}:${e.titre.match(/\b(19|20)\d{2}\b/)?.[0] ?? ""}`;
 }
 
 /**

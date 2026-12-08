@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Letterboxd from "@/components/Letterboxd";
 import { api } from "@/lib/client";
 import { PLATEFORMES } from "@/lib/platforms";
 import { FORMATS, RYTHMES, SOUS_GENRES } from "@/lib/prefs";
@@ -123,6 +124,8 @@ export default function Profil() {
           <option>VOSTFR</option>
         </select>
       </div>
+
+      <Letterboxd pseudo={p.prefs.letterboxd ?? ""} onPseudo={(letterboxd) => setPrefs({ letterboxd })} />
 
       <details className="card">
         <summary>6. Notes libres (facultatif) : tout ce qui ne rentre pas dans les cases</summary>

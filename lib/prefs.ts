@@ -39,6 +39,12 @@ const liste = (v: unknown, max = 40): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 80)).slice(0, max) : [];
 const texte = (v: unknown, max = 2000): string => (typeof v === "string" ? v.slice(0, max) : "");
 
+/** « @kuru », « letterboxd.com/kuru/films » ou « kuru » → « kuru » ; vide si invalide. */
+export function pseudoLetterboxd(v: unknown): string {
+  const s = texte(v, 200).trim().replace(/^@/, "").replace(/^(https?:\/\/)?(www\.)?letterboxd\.com\//i, "").replace(/\/.*$/, "");
+  return /^[A-Za-z0-9_]{1,40}$/.test(s) ? s : "";
+}
+
 /** Nettoie des préférences venues du navigateur ou de la base. */
 export function cleanPrefs(v: unknown): Prefs {
   if (!v || typeof v !== "object") return { ...PREFS_VIDES };
@@ -51,6 +57,7 @@ export function cleanPrefs(v: unknown): Prefs {
     formats: liste(o.formats),
     rythme: texte(o.rythme, 80) || "indifférent",
     refus: texte(o.refus),
+    letterboxd: pseudoLetterboxd(o.letterboxd),
   };
 }
 
