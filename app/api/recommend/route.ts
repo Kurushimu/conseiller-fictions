@@ -1,0 +1,38 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { NextResponse } from "next/server";
+import { requireUser } from "@/lib/api";
+import { getProfile, listJournal, logReco, recosToday } from "@/lib/db";
+import { ConseillerError, recommend } from "@/lib/recommend";
+
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+// Garde-fou budget : nombre de demandes par personne et par jour.
+const LIMITE = Number(process.env.DAILY_LIMIT || 15);
+
+export async function POST(req: Request) {
+  const { user, denied } = await requireUser();
+  if (denied) return denied;
+  const { envie } = (await req.json()) as { envie?: string };
+  if (!envie?.trim()) return NextResponse.json({ error: "Décris ton envie du moment." }, { status: 400 });
+  if (envie.length > 2000) return NextResponse.json({ error: "Ton envie est trop longue (2000 caractères max)." }, { status: 400 });
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return NextResponse.json({ error: "Clé ANTHROPIC_API_KEY manquante (voir le README)." }, { status: 500 });
+  }
+  if (recosToday(user.id) >= LIMITE) {
+    return NextResponse.json({ error: `Tu as atteint la limite de ${LIMITE} demandes pour aujourd'hui. Reviens demain !` }, { status: 429 });
+  }
+  try {
+    const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim());
+    logReco(user.id, envie.trim(), result);
+    return NextResponse.json(result);
+  } catch (err) {
+    console.error(err);
+    let message = "Erreur inattendue, réessaie.";
+    if (err instanceof ConseillerError) message = err.message;
+    else if (err instanceof Anthropic.AuthenticationError) message = "Clé API Anthropic refusée : vérifie la configuration.";
+    else if (err instanceof Anthropic.RateLimitError) message = "Trop de demandes d'un coup, réessaie dans une minute.";
+    else if (err instanceof Anthropic.APIError) message = `Erreur de l'API Claude (${err.status}).`;
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

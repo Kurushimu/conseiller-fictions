@@ -1,0 +1,43 @@
+// Importe data/seed.json (profil + journal de départ) dans un compte existant.
+// Usage : npm run seed -- <pseudo>
+// Attention : remplace le profil et le journal actuels de ce compte.
+import fs from "node:fs";
+import path from "node:path";
+import { findUser, getDb } from "../lib/db";
+import type { Profile } from "../lib/types";
+
+type SeedRow = [string, string, string | null, string, string | null, number | null, string | null, string | null, boolean, string | null, string | null];
+
+/** Remplace le profil et le journal d'un compte par le contenu de data/seed.json. */
+function importSeed(userId: number, file = path.join(process.cwd(), "data", "seed.json")) {
+  const d = getDb();
+  const data = JSON.parse(fs.readFileSync(file, "utf8")) as { profile: Profile; journal: SeedRow[] };
+  d.transaction(() => {
+    d.prepare("DELETE FROM journal WHERE user_id = ?").run(userId);
+    d.prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue) VALUES (?, ?, ?, ?)").run(
+      userId,
+      data.profile.texte,
+      JSON.stringify(data.profile.plateformes),
+      data.profile.langue,
+    );
+    const ins = d.prepare(
+      `INSERT INTO journal (user_id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const r of data.journal) ins.run(userId, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8] ? 1 : 0, r[9], r[10]);
+  })();
+}
+
+
+const username = process.argv[2];
+if (!username) {
+  console.error("Usage : npm run seed -- <pseudo>");
+  process.exit(1);
+}
+const user = findUser(username);
+if (!user) {
+  console.error(`Aucun compte « ${username} ». Crée-le d'abord dans l'appli.`);
+  process.exit(1);
+}
+importSeed(user.id);
+console.log(`Journal de départ importé dans le compte « ${user.username} ».`);

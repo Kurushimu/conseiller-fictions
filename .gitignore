@@ -1,0 +1,10 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+# Tes clés : ne jamais les envoyer sur GitHub
+.env
+.env.local
+# Ta base de données locale (ton journal)
+data/*.db
+data/*.db-*

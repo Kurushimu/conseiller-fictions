@@ -1,0 +1,153 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { exclusionReason } from "./guardrails";
+import { renderUserContext, SYSTEM_ROLE } from "./prompt";
+import { findTitle, watchProviders } from "./tmdb";
+import type { JournalEntry, Profile, Recommendation, RecommendResult } from "./types";
+
+// Sonnet 5.5 pour les recommandations (choix du projet). Haiku 5.5 viendra plus tard pour le « mode éco ».
+const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+
+const CandidatSchema = z.object({
+  slot: z.enum(["sure", "a_cote", "pari"]),
+  categorie: z.enum(["film", "serie", "livre"]),
+  titre_vf: z.string(),
+  titre_vo: z.string(),
+  annee: z.number().int().nullable(),
+  format: z.string().describe("Ex. : Film, Série live, Série animée, Roman, Comics, Manga, Manhwa, BD"),
+  duree: z.string().describe("Ex. : 2h10, 3 saisons (24 épisodes de 50 min), 5 tomes"),
+  sous_genres: z.array(z.string()),
+  pourquoi: z.string(),
+  avertissement: z.string().nullable(),
+  ou_le_trouver: z.string(),
+  liens_journal: z.array(
+    z.object({
+      titre_journal: z.string(),
+      relation: z.enum(["meme_oeuvre", "adaptation", "suite", "spin_off"]),
+    }),
+  ),
+});
+
+const ReponseSchema = z.object({
+  mot_du_conseiller: z.string(),
+  question: z.string().nullable(),
+  candidats: z.array(CandidatSchema),
+});
+
+type Candidat = z.infer<typeof CandidatSchema>;
+
+const SLOTS = ["sure", "a_cote", "pari"] as const;
+
+let client: Anthropic | null = null;
+const getClient = () => (client ??= new Anthropic());
+
+export class ConseillerError extends Error {}
+
+async function askClaude(profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[]) {
+  const today = new Date().toLocaleDateString("fr-BE", { day: "numeric", month: "long", year: "numeric" });
+  let userText = `Date du jour : ${today}.\n\nMon envie du moment :\n${envie}`;
+  if (deja_ecartes.length) {
+    userText += `\n\nNe propose pas ces titres, déjà écartés : ${deja_ecartes.join(" ; ")}.`;
+  }
+
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    // Si un filtre de sécurité refuse à tort, l'API relance sur un modèle de secours.
+    fallbacks: "default",
+    output_config: { effort: "high", format: betaZodOutputFormat(ReponseSchema) },
+    system: [
+      // Les deux blocs sont mis en cache : on ne paie plein tarif que la partie qui change (l'envie).
+      { type: "text", text: SYSTEM_ROLE, cache_control: { type: "ephemeral" } },
+      { type: "text", text: renderUserContext(profile, journal), cache_control: { type: "ephemeral" } },
+    ],
+    messages: [{ role: "user", content: userText }],
+  });
+
+  if (response.stop_reason === "refusal") {
+    throw new ConseillerError("Le conseiller a refusé cette demande. Reformule ton envie.");
+  }
+  if (response.stop_reason === "max_tokens" || !response.parsed_output) {
+    throw new ConseillerError("Réponse incomplète du conseiller, réessaie.");
+  }
+  return { data: response.parsed_output, usage: response.usage };
+}
+
+async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
+  const rec: Recommendation & { _c: Candidat } = {
+    _c: c,
+    slot: c.slot,
+    titre_vf: c.titre_vf,
+    titre_vo: c.titre_vo,
+    annee: c.annee,
+    format: c.format,
+    duree: c.duree,
+    sous_genres: c.sous_genres,
+    pourquoi: c.pourquoi,
+    avertissement: c.avertissement,
+    ou_le_trouver: c.ou_le_trouver,
+    poster: null,
+    tmdb_id: null,
+    tmdb_media: null,
+    dispo: null,
+  };
+  if (c.categorie === "livre") return rec;
+  const media = c.categorie === "film" ? "movie" : "tv";
+  try {
+    const match = await findTitle(media, [c.titre_vo, c.titre_vf], c.annee);
+    if (match) {
+      rec.tmdb_id = match.id;
+      rec.tmdb_media = match.media;
+      rec.poster = match.poster;
+      rec.dispo = await watchProviders(media, match.id);
+    }
+  } catch (err) {
+    console.warn("TMDB indisponible :", err);
+  }
+  return rec;
+}
+
+export async function recommend(profile: Profile, journal: JournalEntry[], envie: string): Promise<RecommendResult> {
+  const usage = { input: 0, cache_read: 0, cache_write: 0, output: 0 };
+  const exclus: string[] = [];
+  const retenus = new Map<string, Recommendation>();
+  let mot = "";
+  let question: string | null = null;
+
+  // Au plus 2 appels : le second seulement si les garde-fous ont vidé une case.
+  for (let essai = 0; essai < 2 && retenus.size < SLOTS.length; essai++) {
+    const { data, usage: u } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]));
+    usage.input += u.input_tokens;
+    usage.cache_read += u.cache_read_input_tokens ?? 0;
+    usage.cache_write += u.cache_creation_input_tokens ?? 0;
+    usage.output += u.output_tokens;
+    if (!mot) {
+      mot = data.mot_du_conseiller;
+      question = data.question;
+    }
+
+    const candidats = data.candidats.filter((c) => !retenus.has(c.slot));
+    const enrichis = await Promise.all(candidats.map(enrich));
+    for (const r of enrichis) {
+      if (retenus.has(r.slot)) continue;
+      const raison = exclusionReason({ ...r._c, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media }, journal);
+      if (raison) {
+        exclus.push(`${r.titre_vf} — ${raison}`);
+        continue;
+      }
+      const { _c, ...rec } = r;
+      retenus.set(r.slot, rec);
+    }
+  }
+
+  return {
+    recommandations: SLOTS.flatMap((s) => (retenus.has(s) ? [retenus.get(s)!] : [])),
+    mot_du_conseiller: mot,
+    question,
+    exclus,
+    usage,
+  };
+}

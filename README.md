@@ -1,0 +1,115 @@
+# Conseiller fictions (prototype)
+
+Ton conseiller perso en films, séries et lectures : tu décris ton envie du moment, il te propose
+**3 œuvres** (un choix sûr, un choix un peu à côté, un pari) avec la **dispo en Belgique**,
+en tenant compte de ton profil de goûts et de ton journal.
+
+Version de test : gratuite, sans pub, comptes sur invitation pour une dizaine d'amis.
+
+## Ce qu'il y a dedans
+
+- **Envie** : tu écris ce qui te ferait envie (ou tu tapes sur des raccourcis), tu reçois 3 recos.
+  Un bouton par reco pour l'ajouter à ta liste ou la marquer comme déjà vue.
+- **Journal** : films, séries, livres. Statut, où tu en es, note, ce qui a plu ou déplu, ce que tu possèdes.
+- **Profil** : tes goûts en texte libre, tes plateformes, ta langue.
+- **Garde-fous dans le code**, en plus des consignes données à Claude :
+  rien de ce qui est déjà vu, lu ou abandonné, et aucune adaptation, suite ou spin-off
+  d'une œuvre que tu es en train de lire ou de regarder (pas de spoiler).
+  Si une reco est écartée, l'appli redemande une autre proposition.
+- **Limite par jour** et par personne (15 par défaut) pour protéger ton budget API.
+
+Sous le capot : Next.js, une base SQLite (un simple fichier), Claude Sonnet 5.5 via le SDK officiel
+d'Anthropic (avec cache des instructions et du journal pour réduire le coût), et TMDB pour les affiches
+et la disponibilité sur les plateformes (données JustWatch).
+
+Le prompt du conseiller et la logique de recommandation restent **sur le serveur** : rien n'est envoyé
+dans le navigateur des utilisateurs, et les clés ne vivent que dans les variables d'environnement.
+
+---
+
+## 1. Lancer l'appli sur ton ordinateur
+
+Il te faut [Node.js](https://nodejs.org) (version 20 ou plus, prends la « LTS »).
+
+```bash
+git clone https://github.com/Kurushimu/conseiller-fictions.git
+cd conseiller-fictions
+npm install
+```
+
+### Tes clés, dans un fichier `.env.local`
+
+Copie le fichier `.env.example` sous le nom `.env.local`, ouvre-le avec un éditeur de texte
+et remplis les valeurs. **Ce fichier ne part jamais sur GitHub, et ne colle jamais une clé dans un chat.**
+
+| Variable | Où la trouver |
+|---|---|
+| `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com/settings/keys) → *Create Key*. Ajoute quelques euros de crédit et fixe une limite de dépense mensuelle dans *Limits*. |
+| `TMDB_API_KEY` | Crée un compte sur [themoviedb.org](https://www.themoviedb.org/signup), puis *Paramètres → API* et demande une clé (usage personnel, non commercial). Colle la « clé d'API » ou le « jeton d'accès en lecture ». |
+| `SESSION_SECRET` | Invente une longue phrase aléatoire (32 caractères ou plus). |
+| `INVITE_CODE` | Le code que tu donneras à tes amis pour créer leur compte. |
+| `DAILY_LIMIT` | Demandes par personne et par jour (15 par défaut). |
+
+### Démarrer
+
+```bash
+npm run dev
+```
+
+Ouvre http://localhost:3000, clique sur **Créer un compte** avec ton code d'invitation.
+
+### Importer ton journal de départ
+
+Ton profil et ton journal actuels (58 œuvres) sont dans `data/seed.json`. Une fois ton compte créé :
+
+```bash
+npm run seed -- ton-pseudo
+```
+
+⚠️ Ça remplace le profil et le journal de ce compte. Tes amis, eux, démarrent avec un compte vide
+et remplissent leur profil.
+
+---
+
+## 2. Mettre l'appli en ligne pour tes amis
+
+Il faut un hébergeur qui garde le fichier de la base entre deux redémarrages.
+[Railway](https://railway.com) est le plus simple (formule Hobby, environ 5 $ par mois) :
+
+1. Connecte-toi sur Railway avec ton compte GitHub, *New Project → Deploy from GitHub repo*,
+   choisis `conseiller-fictions`.
+2. Dans le service, onglet **Variables** : ajoute les mêmes variables que dans ton `.env.local`,
+   plus `DB_PATH=/data/conseiller.db`.
+3. Clic droit sur le service → **Attach Volume**, point de montage `/data`
+   (c'est là que vit la base : comptes, profils, journaux).
+4. Onglet **Settings → Networking → Generate Domain** : c'est l'adresse à envoyer à tes amis,
+   avec le code d'invitation.
+5. Pour ton propre journal en ligne : crée ton compte sur le site, puis lance
+   `npm run seed -- ton-pseudo` depuis le terminal du service sur Railway.
+
+Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
+
+---
+
+## Bon à savoir
+
+- **Coût Claude** : chaque demande envoie tes instructions, ton profil et ton journal. Grâce au cache,
+  les demandes rapprochées coûtent nettement moins cher. Le bas de la page de résultats affiche les tokens utilisés.
+- **TMDB** : la clé gratuite est réservée à un usage non commercial. C'est OK pour ce test gratuit entre amis ;
+  il faudra une licence commerciale avant de faire payer. L'appli affiche le logo TMDB, la mention
+  « not endorsed or certified » et le crédit JustWatch, comme demandé par TMDB.
+- **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
+- Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.
+
+## Développement
+
+```bash
+npm test        # garde-fous (déjà vu, anti-spoiler)
+npm run build   # vérifie que tout compile
+```
+
+Fichiers clés :
+- `lib/prompt.ts` : les instructions du conseiller (le cœur de la qualité des recos)
+- `lib/recommend.ts` : l'appel à Claude, le filtrage et la relance
+- `lib/guardrails.ts` : les garde-fous déjà vu / anti-spoiler
+- `lib/tmdb.ts` : affiches et plateformes en Belgique
