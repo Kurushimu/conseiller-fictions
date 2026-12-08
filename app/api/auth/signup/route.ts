@@ -5,15 +5,15 @@ import { createUser, findUser } from "@/lib/db";
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const { username, password, invite } = (await req.json()) as { username?: string; password?: string; invite?: string };
-  if (!invite || !validInviteCode(invite)) {
+  const { username, password, invite } = (await req.json()) as { username?: unknown; password?: unknown; invite?: unknown };
+  if (!validInviteCode(invite)) {
     return NextResponse.json({ error: "Code d'invitation incorrect." }, { status: 403 });
   }
-  const name = username?.trim() ?? "";
+  const name = typeof username === "string" ? username.trim() : "";
   if (!/^[\p{L}\p{N}_.-]{2,30}$/u.test(name)) {
     return NextResponse.json({ error: "Pseudo de 2 à 30 caractères, sans espace." }, { status: 400 });
   }
-  if (!password || password.length < 8) {
+  if (typeof password !== "string" || password.length < 8) {
     return NextResponse.json({ error: "Mot de passe de 8 caractères minimum." }, { status: 400 });
   }
   if (findUser(name)) return NextResponse.json({ error: "Ce pseudo est déjà pris." }, { status: 409 });

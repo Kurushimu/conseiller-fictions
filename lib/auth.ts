@@ -59,9 +59,9 @@ export async function currentUser(): Promise<{ id: number; username: string } | 
   return username ? { id: Number(uid), username } : null;
 }
 
-export function validInviteCode(code: string): boolean {
+export function validInviteCode(code: unknown): boolean {
   const expected = process.env.INVITE_CODE;
-  if (!expected) return false;
+  if (!expected || typeof code !== "string") return false;
   const a = Buffer.from(code.trim());
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);

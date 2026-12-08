@@ -5,9 +5,9 @@ import { findUser } from "@/lib/db";
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const { username, password } = (await req.json()) as { username?: string; password?: string };
-  const user = username ? findUser(username.trim()) : undefined;
-  if (!user || !password || !checkPassword(password, user.pass_hash)) {
+  const { username, password } = (await req.json()) as { username?: unknown; password?: unknown };
+  const user = typeof username === "string" && username.trim() ? findUser(username.trim()) : undefined;
+  if (!user || typeof password !== "string" || !password || !checkPassword(password, user.pass_hash)) {
     return NextResponse.json({ error: "Pseudo ou mot de passe incorrect." }, { status: 401 });
   }
   await startSession(user.id);
