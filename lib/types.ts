@@ -3,6 +3,11 @@ export type Categorie = "film" | "serie" | "livre";
 export const STATUTS = ["Vu", "Lu", "En cours", "À reprendre", "À voir / lire", "Abandonné"] as const;
 export type Statut = (typeof STATUTS)[number];
 
+export const MOTIFS_ARRET = { decroche: "Décroché sans raison (j'aimais bien)", pas_aime: "Pas aimé" } as const;
+export type MotifArret = keyof typeof MOTIFS_ARRET;
+/** Statuts « vu en partie », où la progression et le motif d'arrêt ont un sens. */
+export const STATUTS_PARTIELS: Statut[] = ["En cours", "À reprendre", "Abandonné"];
+
 export const TYPES: Record<Categorie, string[]> = {
   film: ["Live action", "Animation"],
   serie: ["Live action", "Animation japonaise", "Animation américaine", "Dessin animé / autre animation"],
@@ -16,6 +21,8 @@ export interface JournalEntry {
   type: string | null;
   statut: Statut;
   progression: string | null;
+  /** Pourquoi il s'est arrêté (En cours / À reprendre / Abandonné) : « decroche » = sans rejet, « pas_aime » = rejet. */
+  motif_arret?: MotifArret | null;
   note: number | null;
   plu: string | null;
   deplu: string | null;

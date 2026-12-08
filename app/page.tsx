@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AvisRapide, nomModele, RecoCard } from "@/components/RecoCard";
 import { api } from "@/lib/client";
-import { isMine } from "@/lib/platforms";
 import { prefsRemplies } from "@/lib/prefs";
-import type { Profile, Provider, Recommendation, RecommendResult } from "@/lib/types";
-import { SLOT_LABEL } from "@/lib/ui";
+import type { Profile, Recommendation, RecommendResult } from "@/lib/types";
 
 const RACCOURCIS = [
   "20 minutes", "Un film ce soir", "Une série à binger", "Un long projet", "Une lecture",
@@ -14,124 +13,54 @@ const RACCOURCIS = [
   "Épique", "Chill", "Sombre", "Drôle", "Émouvant", "Tendu",
 ];
 
-/** « claude-sonnet-5-5 » → « Sonnet 5.5 » (l'identifiant brut est dans les logs du serveur). */
-function nomModele(ids: string[]): string {
-  return ids
-    .map((id) => {
-      const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
-      if (!m) return id;
-      return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
-    })
-    .join(" + ");
-}
+/** À la visite suivante : « Tu as regardé… ? » pour les recos pas encore notées. */
+function Rappels() {
+  const [recos, setRecos] = useState<Recommendation[]>([]);
+  const [ouvert, setOuvert] = useState<string | null>(null);
+  const [faits, setFaits] = useState<Record<string, string>>({});
 
-function Providers({ titre, list, mine }: { titre: string; list: Provider[]; mine: string[] }) {
-  if (!list.length) return null;
+  useEffect(() => {
+    api<Recommendation[]>("/api/rappels").then(setRecos, () => {});
+  }, []);
+  if (!recos.length) return null;
+
+  const pasEncore = (r: Recommendation) => {
+    setFaits((f) => ({ ...f, [r.titre_vf]: "D'accord, je ne te le redemande plus." }));
+    api("/api/rappels", { method: "POST", body: JSON.stringify(r) }).catch(() => {});
+  };
+
   return (
-    <div>
-      <span className="muted">{titre} : </span>
-      {list.map((p) => (
-        <span key={p.nom} className={`prov ${isMine(p.nom, mine) ? "mine" : ""}`}>
-          {p.logo && <img src={p.logo} alt="" />}
-          {p.nom}
-        </span>
+    <div className="card">
+      <strong>Tu as regardé l&apos;une de mes recos ?</strong>
+      <p className="muted" style={{ marginTop: 4 }}>Ton avis affine les prochaines.</p>
+      {recos.map((r) => (
+        <div key={r.titre_vf} style={{ borderTop: "1px solid var(--line)", paddingTop: 8, marginTop: 8 }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            {r.poster && <img src={r.poster} alt="" style={{ width: 40, borderRadius: 4 }} />}
+            <div style={{ flex: 1 }}>
+              <div>{r.titre_vf}</div>
+              <div className="muted">{[r.annee, r.format].filter(Boolean).join(" · ")}</div>
+            </div>
+          </div>
+          {faits[r.titre_vf] ? (
+            <p className="muted">{faits[r.titre_vf]}</p>
+          ) : ouvert === r.titre_vf ? (
+            <AvisRapide r={r} onFini={(t) => setFaits((f) => ({ ...f, [r.titre_vf]: t }))} />
+          ) : (
+            <div className="actions">
+              <button className="ghost" onClick={() => setOuvert(r.titre_vf)}>
+                Oui, je l&apos;ai vu
+              </button>
+              <button className="ghost" onClick={() => pasEncore(r)}>
+                Pas encore
+              </button>
+            </div>
+          )}
+        </div>
       ))}
     </div>
   );
 }
-
-function categorieOf(r: Recommendation): "film" | "serie" | "livre" {
-  if (r.tmdb_media === "movie") return "film";
-  if (r.tmdb_media === "tv") return "serie";
-  const f = r.format.toLowerCase();
-  if (f.includes("film")) return "film";
-  if (f.includes("série") || f.includes("serie")) return "serie";
-  return "livre";
-}
-
-function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
-  const [saved, setSaved] = useState<string | null>(null);
-  const cat = categorieOf(r);
-
-  async function addToJournal(statut: string) {
-    const ok = await api("/api/journal", {
-      method: "POST",
-      body: JSON.stringify({
-        categorie: cat,
-        titre: r.titre_vf,
-        type: null,
-        statut,
-        progression: null,
-        note: null,
-        plu: null,
-        deplu: null,
-        possede: false,
-        support: null,
-        possede_detail: null,
-        tmdb_id: r.tmdb_id,
-        tmdb_media: r.tmdb_media,
-      }),
-    }).then(() => true, () => false);
-    setSaved(ok ? statut : "erreur");
-  }
-
-  const d = r.dispo;
-  const rien = d && !d.abonnement.length && !d.location.length && !d.achat.length;
-
-  return (
-    <div className="card">
-      <div className={`slot ${r.slot}`}>{SLOT_LABEL[r.slot]}</div>
-      <div className="reco" style={{ marginTop: 8 }}>
-        {r.poster ? <img className="poster" src={r.poster} alt="" /> : <div className="noposter">{cat === "livre" ? "📚" : "🎬"}</div>}
-        <div>
-          <h2>{r.titre_vf}</h2>
-          {r.titre_vo && r.titre_vo !== r.titre_vf && <div className="meta">{r.titre_vo}</div>}
-          <div className="meta">
-            {[r.annee, r.format, r.duree].filter(Boolean).join(" · ")}
-          </div>
-          <div className="tags">
-            {r.sous_genres.map((g) => (
-              <span key={g} className="tag">{g}</span>
-            ))}
-          </div>
-        </div>
-      </div>
-      <p className="why">{r.pourquoi}</p>
-      {r.avertissement && <div className="warn">⚠️ {r.avertissement}</div>}
-      <div className="dispo">
-        {d && !rien ? (
-          <>
-            <Providers titre="Abonnement" list={d.abonnement} mine={mine} />
-            <Providers titre="Location" list={d.location} mine={mine} />
-            <Providers titre="Achat" list={d.achat} mine={mine} />
-            <div className="attrib">
-              Disponibilités en Belgique : JustWatch{d.lien && <> · <a href={d.lien} target="_blank" rel="noreferrer">détails</a></>}
-            </div>
-          </>
-        ) : (
-          <div>
-            <span className="muted">Où le trouver : </span>
-            {r.ou_le_trouver}
-            {rien && <div className="attrib">Aucune offre trouvée en Belgique sur TMDB pour l'instant.</div>}
-          </div>
-        )}
-      </div>
-      <div className="actions">
-        {saved ? (
-          <span className="muted">{saved === "erreur" ? "Erreur d'enregistrement" : `Ajouté au journal : ${saved}`}</span>
-        ) : (
-          <>
-            <button className="ghost" onClick={() => addToJournal("À voir / lire")}>+ Ma liste</button>
-            <button className="ghost" onClick={() => addToJournal(cat === "livre" ? "Lu" : "Vu")}>
-              Déjà {cat === "livre" ? "lu" : "vu"}
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function Home() {
   const [envie, setEnvie] = useState("");
   const [loading, setLoading] = useState(false);
@@ -171,6 +100,7 @@ export default function Home() {
     <>
       <h1>Qu&apos;est-ce qui te ferait envie ?</h1>
       <p className="sub">Temps dispo, énergie, ambiance, format… ou un « comme X mais avec Y, sans Z ».</p>
+      <Rappels />
       {aConfigurer && (
         <div className="card">
           ✨ Pour des recos qui te ressemblent, commence par <a href="/profil">configurer ton profil de goûts</a> (2 minutes).

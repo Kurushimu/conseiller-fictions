@@ -8,7 +8,7 @@
     "start": "next start",
     "seed": "tsx scripts/seed.ts",
     "export": "tsx scripts/export.ts",
-    "test": "tsx --test lib/guardrails.test.ts lib/letterboxd.test.ts"
+    "test": "tsx --test lib/guardrails.test.ts lib/letterboxd.test.ts lib/nettoyage.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

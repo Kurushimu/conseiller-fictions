@@ -154,3 +154,15 @@ export async function watchProviders(media: "movie" | "tv", id: number): Promise
     (list ?? []).map((p) => ({ nom: p.provider_name, logo: p.logo_path ? `${IMG}/w92${p.logo_path}` : null }));
   return { lien: r?.link ?? null, abonnement: map(r?.flatrate), location: map(r?.rent), achat: map(r?.buy) };
 }
+
+/** Affiche d'une fiche déjà connue (pour les duels entre œuvres du journal). */
+export async function posterOf(media: "movie" | "tv", id: number): Promise<string | null> {
+  const d = await get<{ poster_path: string | null }>(`/${media}/${id}`, { language: "fr-FR" });
+  return d?.poster_path ? `${IMG}/w342${d.poster_path}` : null;
+}
+
+/** Saisons d'une série (hors épisodes spéciaux), pour saisir la progression. */
+export async function tvSeasons(id: number): Promise<{ saison: number; episodes: number }[]> {
+  const d = await get<{ seasons?: { season_number: number; episode_count: number }[] }>(`/tv/${id}`, { language: "fr-FR" });
+  return (d?.seasons ?? []).filter((s) => s.season_number > 0).map((s) => ({ saison: s.season_number, episodes: s.episode_count }));
+}

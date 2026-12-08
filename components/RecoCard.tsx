@@ -1,0 +1,225 @@
+"use client";
+
+import { useState } from "react";
+import { api } from "@/lib/client";
+import { isMine } from "@/lib/platforms";
+import type { Provider, Recommendation } from "@/lib/types";
+import { SLOT_LABEL } from "@/lib/ui";
+
+/** « claude-sonnet-5-5 » → « Sonnet 5.5 » (l'identifiant brut est dans les logs du serveur). */
+export function nomModele(ids: string[]): string {
+  return ids
+    .map((id) => {
+      const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
+      if (!m) return id;
+      return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+    })
+    .join(" + ");
+}
+
+function Providers({ titre, list, mine }: { titre: string; list: Provider[]; mine: string[] }) {
+  if (!list.length) return null;
+  return (
+    <div>
+      <span className="muted">{titre} : </span>
+      {list.map((p) => (
+        <span key={p.nom} className={`prov ${isMine(p.nom, mine) ? "mine" : ""}`}>
+          {p.logo && <img src={p.logo} alt="" />}
+          {p.nom}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function categorieOf(r: Recommendation): "film" | "serie" | "livre" {
+  if (r.tmdb_media === "movie") return "film";
+  if (r.tmdb_media === "tv") return "serie";
+  const f = r.format.toLowerCase();
+  if (f.includes("film")) return "film";
+  if (f.includes("série") || f.includes("serie")) return "serie";
+  return "livre";
+}
+
+/** « Je l'ai vu » : 👍 / 😐 / 👎, une note si tu veux, une phrase si tu veux. */
+export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: string) => void }) {
+  const cat = categorieOf(r);
+  const [avis, setAvis] = useState<"aime" | "moyen" | "pas_aime" | null>(null);
+  const [note, setNote] = useState("");
+  const [phrase, setPhrase] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+
+  async function envoyer() {
+    if (!avis) return;
+    setEnvoi(true);
+    setErreur("");
+    const n = note.trim() ? Number(note.replace(",", ".")) : null;
+    try {
+      await api("/api/avis", {
+        method: "POST",
+        body: JSON.stringify({
+          reco: { titre_vf: r.titre_vf, annee: r.annee, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media },
+          categorie: cat,
+          avis,
+          note: n !== null && !Number.isNaN(n) ? Math.min(10, Math.max(0, n)) : null,
+          phrase,
+        }),
+      });
+      onFini(`Noté dans ton journal ${avis === "aime" ? "👍" : avis === "moyen" ? "😐" : "👎"}${n !== null && !Number.isNaN(n) ? ` · ${n}/10` : ""}`);
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : "Erreur");
+      setEnvoi(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="chips">
+        {(
+          [
+            ["aime", "👍 J'ai aimé"],
+            ["moyen", "😐 Bof"],
+            ["pas_aime", "👎 Pas aimé"],
+          ] as const
+        ).map(([v, label]) => (
+          <button key={v} className={`chip ${avis === v ? "on" : ""}`} onClick={() => setAvis(v)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {avis && (
+        <>
+          <div className="actions" style={{ alignItems: "center" }}>
+            <input
+              inputMode="decimal"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Note /10 (facultatif)"
+              style={{ width: 150 }}
+            />
+          </div>
+          <input
+            value={phrase}
+            onChange={(e) => setPhrase(e.target.value)}
+            placeholder="En une phrase (facultatif) : « trop lent », « fin géniale »…"
+            style={{ width: "100%", marginTop: 6 }}
+          />
+          <div className="actions">
+            <button onClick={envoyer} disabled={envoi}>
+              {envoi ? "…" : "Enregistrer"}
+            </button>
+          </div>
+        </>
+      )}
+      {erreur && <p className="error">{erreur}</p>}
+    </div>
+  );
+}
+
+export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [avisOuvert, setAvisOuvert] = useState(false);
+  const cat = categorieOf(r);
+
+  async function addToJournal(statut: string) {
+    const ok = await api("/api/journal", {
+      method: "POST",
+      body: JSON.stringify({
+        categorie: cat,
+        titre: r.titre_vf,
+        type: null,
+        statut,
+        progression: null,
+        note: null,
+        plu: null,
+        deplu: null,
+        possede: false,
+        support: null,
+        possede_detail: null,
+        tmdb_id: r.tmdb_id,
+        tmdb_media: r.tmdb_media,
+      }),
+    }).then(
+      () => true,
+      () => false,
+    );
+    setSaved(ok ? `Ajouté au journal : ${statut}` : "Erreur d'enregistrement");
+  }
+
+  const d = r.dispo;
+  const rien = d && !d.abonnement.length && !d.location.length && !d.achat.length;
+
+  return (
+    <div className="card">
+      <div className={`slot ${r.slot}`}>{SLOT_LABEL[r.slot]}</div>
+      <div className="reco" style={{ marginTop: 8 }}>
+        {r.poster ? <img className="poster" src={r.poster} alt="" /> : <div className="noposter">{cat === "livre" ? "📚" : "🎬"}</div>}
+        <div>
+          <h2>{r.titre_vf}</h2>
+          {r.titre_vo && r.titre_vo !== r.titre_vf && <div className="meta">{r.titre_vo}</div>}
+          <div className="meta">{[r.annee, r.format, r.duree].filter(Boolean).join(" · ")}</div>
+          <div className="tags">
+            {r.sous_genres.map((g) => (
+              <span key={g} className="tag">
+                {g}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="why">{r.pourquoi}</p>
+      {r.avertissement && <div className="warn">⚠️ {r.avertissement}</div>}
+      <div className="dispo">
+        {d && !rien ? (
+          <>
+            <Providers titre="Abonnement" list={d.abonnement} mine={mine} />
+            <Providers titre="Location" list={d.location} mine={mine} />
+            <Providers titre="Achat" list={d.achat} mine={mine} />
+            <div className="attrib">
+              Disponibilités en Belgique : JustWatch
+              {d.lien && (
+                <>
+                  {" "}
+                  ·{" "}
+                  <a href={d.lien} target="_blank" rel="noreferrer">
+                    détails
+                  </a>
+                </>
+              )}
+            </div>
+          </>
+        ) : (
+          <div>
+            <span className="muted">Où le trouver : </span>
+            {r.ou_le_trouver}
+            {rien && <div className="attrib">Aucune offre trouvée en Belgique sur TMDB pour l&apos;instant.</div>}
+          </div>
+        )}
+      </div>
+      <div className="actions">
+        {saved ? (
+          <span className="muted">{saved}</span>
+        ) : (
+          <>
+            <button className="ghost" onClick={() => addToJournal("À voir / lire")}>
+              + Ma liste
+            </button>
+            <button className="ghost" onClick={() => setAvisOuvert(!avisOuvert)}>
+              Je l&apos;ai {cat === "livre" ? "lu" : "vu"}
+            </button>
+          </>
+        )}
+      </div>
+      {avisOuvert && !saved && (
+        <AvisRapide
+          r={r}
+          onFini={(t) => {
+            setSaved(t);
+            setAvisOuvert(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}

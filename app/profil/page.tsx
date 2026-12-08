@@ -78,7 +78,7 @@ export default function Profil() {
         />
         <div className="actions">
           <a href="/duels" className="chip on">
-            ⚔️ Pas d&apos;idée ? Joue à « Tu préfères… ? » (50 duels d&apos;affiches)
+            🎯 Affiner mes goûts : tri rapide d&apos;affiches + duels « Tu préfères… ? »
           </a>
         </div>
       </div>

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { normalize } from "./guardrails";
 import { cleanPrefs } from "./prefs";
-import { PREFS_VIDES, type JournalEntry, type JournalInput, type Profile } from "./types";
+import { MOTIFS_ARRET, PREFS_VIDES, type JournalEntry, type JournalInput, type Profile } from "./types";
 
 const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "data", "conseiller.db");
 
@@ -66,10 +66,18 @@ export function getDb(): DatabaseSync {
       vu_b INTEGER,
       repondu_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS reco_suivi (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      cle TEXT NOT NULL,
+      etat TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, cle)
+    );
   `);
   // Colonnes ajoutées après coup : rattachement TMDB du journal (saga + « déjà cherché »).
   const cols = (db.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name);
   if (!cols.includes("tmdb_collection")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_collection INTEGER");
+  if (!cols.includes("motif_arret")) db.exec("ALTER TABLE journal ADD COLUMN motif_arret TEXT");
   if (!cols.includes("tmdb_checked")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_checked INTEGER NOT NULL DEFAULT 0");
   // Profil de goûts guidé (JSON), ajouté après coup.
   const colsProfil = (db.prepare("PRAGMA table_info(profile)").all() as unknown as { name: string }[]).map((c) => c.name);
@@ -112,7 +120,7 @@ const toEntry = (r: JournalRow): JournalEntry => ({ ...r, possede: r.possede ===
 export function listJournal(userId: number): JournalEntry[] {
   const rows = getDb()
     .prepare(
-      `SELECT id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media,
+      `SELECT id, categorie, titre, type, statut, progression, motif_arret, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media,
               tmdb_collection, tmdb_checked
        FROM journal WHERE user_id = ? ORDER BY categorie, id`,
     )
@@ -120,12 +128,13 @@ export function listJournal(userId: number): JournalEntry[] {
   return rows.map(toEntry);
 }
 
-const COLS = ["categorie", "titre", "type", "statut", "progression", "note", "plu", "deplu", "possede", "support", "possede_detail", "tmdb_id", "tmdb_media"] as const;
+const COLS = ["categorie", "titre", "type", "statut", "progression", "motif_arret", "note", "plu", "deplu", "possede", "support", "possede_detail", "tmdb_id", "tmdb_media"] as const;
 
 function values(e: Partial<JournalInput>): SQLInputValue[] {
   return COLS.map((c) => {
     const v = e[c];
     if (c === "possede") return v ? 1 : 0;
+    if (c === "motif_arret") return typeof v === "string" && v in MOTIFS_ARRET ? v : null;
     if (v === undefined || v === "" || typeof v === "boolean") return null;
     return v;
   });
@@ -187,6 +196,7 @@ export function dedupeJournal(userId: number): string[] {
     for (const o of autres) {
       m.type ??= o.type;
       m.progression ??= o.progression;
+      m.motif_arret ??= o.motif_arret;
       m.note = m.note === null ? o.note : o.note === null ? m.note : Math.max(m.note, o.note);
       m.plu = joindre(m.plu, o.plu);
       m.deplu = joindre(m.deplu, o.deplu);

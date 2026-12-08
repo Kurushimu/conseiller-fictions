@@ -1,272 +1,380 @@
-// Jeu « Tu préfères… ? » : Haiku propose des duels d'affiches pour affiner le profil de goûts.
-// Les œuvres vues partent dans le journal ; à la fin, Haiku résume les préférences dans le profil.
+// « Affiner mes goûts », en deux temps :
+// 1. Tri rapide : une affiche à la fois (Vu 👍😐👎 / Vu en partie / Pas vu, ça me tente / Pas vu, bof).
+// 2. Duels « Tu préfères… ? » seulement entre œuvres vues et aimées, pour classer les références.
+// Haiku choisit les œuvres à trier et les paires à départager selon les réponses précédentes.
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { addJournal, dedupeJournal, getDb, getProfile, listJournal, saveProfile } from "./db";
+import { getDb, getProfile, listJournal, saveProfile } from "./db";
 import { sameTitle } from "./guardrails";
+import { appliquerPatch } from "./journalOps";
 import { SOUS_GENRES } from "./prefs";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
-import { findTitle, tmdbConfigured } from "./tmdb";
+import { findTitle, posterOf, tmdbConfigured } from "./tmdb";
+import type { Categorie, JournalEntry } from "./types";
 
 export const MODELE_DUELS = "claude-haiku-5-5";
 export const OBJECTIF = 50;
-const LOT = 6; // paires demandées par appel
+const LOT_TRI = 8;
+const LOT_DUELS = 4;
+const DUEL_TOUS_LES = 4; // un duel toutes les 4 réponses, dès qu'il y a assez d'œuvres aimées
 
 export interface Oeuvre {
-  titre: string; // titre affiché (VF si TMDB le connaît)
+  titre: string;
   titre_vo: string;
   annee: number | null;
-  media: "movie" | "tv";
+  media: "movie" | "tv" | null; // null : livre
+  categorie: Categorie;
   tmdb_id: number | null;
   poster: string | null;
+  journal_id?: number | null; // duels : l'entrée du journal
 }
-export interface Duel {
+
+export type ReponseTri = "vu_aime" | "vu_moyen" | "vu_pas_aime" | "reprendre" | "drop_decroche" | "drop_pas_aime" | "tente" | "bof";
+export const REPONSES_TRI: ReponseTri[] = ["vu_aime", "vu_moyen", "vu_pas_aime", "reprendre", "drop_decroche", "drop_pas_aime", "tente", "bof"];
+export type ChoixDuel = "a" | "b" | "deux";
+export const CHOIX_DUEL: ChoixDuel[] = ["a", "b", "deux"];
+
+export type Prochain =
+  | { type: "tri"; id: number; axe: string; oeuvre: Oeuvre }
+  | { type: "duel"; id: number; axe: string; a: Oeuvre; b: Oeuvre }
+  | null;
+
+// ---------- Stockage ----------
+
+function migrer() {
+  const d = getDb();
+  d.exec(`CREATE TABLE IF NOT EXISTS tri (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    axe TEXT NOT NULL DEFAULT '',
+    oeuvre TEXT NOT NULL,
+    reponse TEXT,
+    repondu_at TEXT
+  )`);
+  // Ancienne version des duels (œuvres hors journal) : on oublie celles pas encore jouées.
+  d.exec(`DELETE FROM duels WHERE choix IS NULL AND a NOT LIKE '%"journal_id":%'`);
+}
+let migre = false;
+const db = () => {
+  if (!migre) {
+    migrer();
+    migre = true;
+  }
+  return getDb();
+};
+
+interface LigneTri {
   id: number;
   axe: string;
-  a: Oeuvre;
-  b: Oeuvre;
+  oeuvre: string;
+  reponse: ReponseTri | null;
 }
-export type Choix = "a" | "b" | "deux" | "aucun" | "passe";
-export const CHOIX: Choix[] = ["a", "b", "deux", "aucun", "passe"];
-
-interface Ligne {
+interface LigneDuel {
   id: number;
   axe: string;
   a: string;
   b: string;
-  choix: Choix | null;
-  vu_a: number | null;
-  vu_b: number | null;
+  choix: string | null;
+}
+const tris = (u: number) => db().prepare("SELECT id, axe, oeuvre, reponse FROM tri WHERE user_id = ? ORDER BY id").all(u) as unknown as LigneTri[];
+const duels = (u: number) => db().prepare("SELECT id, axe, a, b, choix FROM duels WHERE user_id = ? ORDER BY id").all(u) as unknown as LigneDuel[];
+
+/** Œuvres vues et aimées : la matière des duels. */
+function aimees(journal: JournalEntry[]): JournalEntry[] {
+  return journal.filter((e) => (e.statut === "Vu" || e.statut === "Lu") && ((e.note ?? 0) >= 7 || (e.note === null && !!e.plu && !e.deplu)));
 }
 
-const lignes = (userId: number): Ligne[] =>
-  getDb().prepare("SELECT id, axe, a, b, choix, vu_a, vu_b FROM duels WHERE user_id = ? ORDER BY id").all(userId) as unknown as Ligne[];
-const versDuel = (l: Ligne): Duel => ({ id: l.id, axe: l.axe, a: JSON.parse(l.a), b: JSON.parse(l.b) });
-
-/** Duels comptés dans l'objectif : ceux où il a donné une préférence (pas les « passe »). */
-export function etatDuels(userId: number) {
-  const ls = lignes(userId);
-  const repondus = ls.filter((l) => l.choix && l.choix !== "passe").length;
-  const enAttente = ls.filter((l) => !l.choix);
-  return { repondus, objectif: OBJECTIF, prochain: enAttente.length ? versDuel(enAttente[0]) : null, enAttente: enAttente.length };
+export function etat(userId: number) {
+  const t = tris(userId);
+  const d = duels(userId);
+  const triFaits = t.filter((x) => x.reponse).length;
+  const duelsFaits = d.filter((x) => x.choix && x.choix !== "passe").length;
+  return { repondus: triFaits + duelsFaits, objectif: OBJECTIF, tri: triFaits, duels: duelsFaits };
 }
+
+const voeuvre = (s: string) => JSON.parse(s) as Oeuvre;
+
+/** La prochaine question : un duel toutes les 4 réponses s'il y en a un de prêt, sinon une affiche à trier. */
+export function prochain(userId: number): Prochain {
+  const { repondus } = etat(userId);
+  const triEnAttente = tris(userId).find((x) => !x.reponse);
+  const duelEnAttente = duels(userId).find((x) => !x.choix);
+  const tourDuel = repondus % DUEL_TOUS_LES === DUEL_TOUS_LES - 1;
+  if (duelEnAttente && (tourDuel || !triEnAttente)) {
+    return { type: "duel", id: duelEnAttente.id, axe: duelEnAttente.axe, a: voeuvre(duelEnAttente.a), b: voeuvre(duelEnAttente.b) };
+  }
+  if (triEnAttente) return { type: "tri", id: triEnAttente.id, axe: triEnAttente.axe, oeuvre: voeuvre(triEnAttente.oeuvre) };
+  return null;
+}
+
+// ---------- Haiku ----------
 
 let client: Anthropic | null = null;
 const getClient = () => (client ??= new Anthropic());
-
-const titreDe = (o: Oeuvre) => `${o.titre}${o.titre_vo && o.titre_vo !== o.titre ? ` / ${o.titre_vo}` : ""}${o.annee ? ` (${o.annee})` : ""}`;
-
-function historique(ls: Ligne[]): string {
-  const faits = ls.filter((l) => l.choix);
-  if (!faits.length) return "Aucun duel joué pour l'instant.";
-  return faits
-    .map((l) => {
-      const a = JSON.parse(l.a) as Oeuvre;
-      const b = JSON.parse(l.b) as Oeuvre;
-      const vu = (x: number | null) => (x ? "vu" : "pas vu");
-      const res =
-        l.choix === "a" ? `préfère A` : l.choix === "b" ? `préfère B` : l.choix === "deux" ? "aime les deux" : l.choix === "aucun" ? "aucun des deux" : "passé (ne connaît pas)";
-      return `- [${l.axe}] A = ${titreDe(a)} (${vu(l.vu_a)}) contre B = ${titreDe(b)} (${vu(l.vu_b)}) → ${res}`;
-    })
-    .join("\n");
-}
-
-const OeuvreSchema = z.object({
-  titre_vf: z.string(),
-  titre_vo: z.string(),
-  annee: z.number().int().nullable(),
-  type: z.enum(["film", "serie"]),
-});
-const LotSchema = z.object({
-  paires: z.array(z.object({ axe: z.string(), a: OeuvreSchema, b: OeuvreSchema })),
-});
-
-const ROLE_DUELS = `Tu animes un jeu « Tu préfères… ? » pour affiner le profil de goûts d'un utilisateur (films, séries, animés).
-Chaque duel oppose deux œuvres visuelles (film ou série, animés compris) qui ont TMDB comme référence.
-Règles :
-- Chaque duel teste UN axe précis, que tu nommes en quelques mots (ex. : « grimdark vs fantasy lumineuse », « hard SF vs space opera », « film d'action chorégraphié vs blockbuster CGI », « animé shōnen vs seinen », « rythme lent vs nerveux »).
-- Les deux œuvres sont de notoriété comparable et assez connues pour qu'il en ait vu au moins une ; glisse parfois une pépite moins connue.
-- Varie les axes : sous-genres, ton, rythme, époque, format (film/série/animé), type de héros (bâtisseur, stratège, survivant…).
-- Pars de ce que tu sais de lui, puis creuse là où ses réponses sont surprenantes ou contradictoires, et teste aussi des zones encore inexplorées.
-- Ne propose JAMAIS une œuvre déjà présente dans son journal, ni une œuvre déjà jouée dans un duel précédent, ni deux fois la même œuvre dans un lot.
-- Titres exacts : titre français officiel s'il existe, titre original, année de sortie (première diffusion pour une série).`;
 
 export interface Usage {
   cout_usd: number;
   input: number;
   output: number;
 }
+const usageDe = (u: Anthropic.Beta.BetaUsage): Usage => ({
+  cout_usd: coutAppel(MODELE_DUELS, u) ?? 0,
+  input: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+  output: u.output_tokens,
+});
+const ZERO: Usage = { cout_usd: 0, input: 0, output: 0 };
+const ajoute = (a: Usage, b: Usage): Usage => ({ cout_usd: a.cout_usd + b.cout_usd, input: a.input + b.input, output: a.output + b.output });
 
-/** Demande un lot de paires à Haiku, les rattache à TMDB et les met en file d'attente. */
-async function genererLot(userId: number): Promise<Usage> {
-  const profile = getProfile(userId);
+const fmt = (o: Oeuvre) => `${o.titre}${o.titre_vo && o.titre_vo !== o.titre ? ` / ${o.titre_vo}` : ""}${o.annee ? ` (${o.annee})` : ""}`;
+const LIBELLE_TRI: Record<ReponseTri, string> = {
+  vu_aime: "vu, aimé",
+  vu_moyen: "vu, mitigé",
+  vu_pas_aime: "vu, pas aimé",
+  reprendre: "vu en partie, à reprendre (décroché sans rejet)",
+  drop_decroche: "vu en partie, abandonné sans rejet",
+  drop_pas_aime: "vu en partie, abandonné car pas aimé",
+  tente: "pas vu, ça le tente",
+  bof: "pas vu, ne le tente pas",
+};
+
+function historique(userId: number): string {
+  const lignesTri = tris(userId)
+    .filter((x) => x.reponse)
+    .map((x) => `- [${x.axe}] ${fmt(voeuvre(x.oeuvre))} → ${LIBELLE_TRI[x.reponse!]}`);
+  const lignesDuel = duels(userId)
+    .filter((x) => x.choix)
+    .map((x) => {
+      const a = voeuvre(x.a);
+      const b = voeuvre(x.b);
+      const r = x.choix === "a" ? `préfère ${a.titre}` : x.choix === "b" ? `préfère ${b.titre}` : x.choix === "deux" ? "à égalité" : "sans avis";
+      return `- [${x.axe}] ${fmt(a)} contre ${fmt(b)} → ${r}`;
+    });
+  return [
+    "## Tri déjà fait",
+    ...(lignesTri.length ? lignesTri : ["(rien encore)"]),
+    "",
+    "## Duels déjà joués",
+    ...(lignesDuel.length ? lignesDuel : ["(rien encore)"]),
+  ].join("\n");
+}
+
+const ROLE = `Tu animes « Affiner mes goûts » pour un utilisateur (films, séries, animés).
+Deux exercices :
+1. TRI : tu proposes des œuvres une par une ; il dit s'il les a vues (et s'il a aimé), vues en partie, ou pas vues (tentantes ou non).
+2. DUELS : entre deux œuvres qu'il a vues et aimées, il dit laquelle compte le plus pour lui.
+Pour le tri :
+- Œuvres assez connues pour qu'il ait de bonnes chances de les avoir vues, avec quelques pépites moins connues.
+- Chaque œuvre teste un axe que tu nommes en quelques mots (sous-genre, ton, rythme, époque, format, type de héros).
+- Pars de son profil, creuse là où ses réponses surprennent, explore les zones inconnues ; varie films, séries et animés.
+- JAMAIS une œuvre de son journal ni une œuvre déjà triée. Titre français officiel, titre original, année.
+Pour les duels : oppose deux œuvres comparables (même registre ou même axe) pour départager ce qui le touche vraiment.`;
+
+const TriSchema = z.object({
+  oeuvres: z.array(
+    z.object({ axe: z.string(), titre_vf: z.string(), titre_vo: z.string(), annee: z.number().int().nullable(), type: z.enum(["film", "serie"]) }),
+  ),
+});
+const DuelsSchema = z.object({
+  paires: z.array(z.object({ axe: z.string(), id_a: z.number().int(), id_b: z.number().int() })),
+});
+
+async function genererTri(userId: number): Promise<Usage> {
   const journal = listJournal(userId);
-  const ls = lignes(userId);
-  const joues = ls.flatMap((l) => [JSON.parse(l.a) as Oeuvre, JSON.parse(l.b) as Oeuvre]);
-
-  const user = `## Duels déjà joués (ne repropose aucune de ces œuvres)\n${historique(ls)}\n\nPropose ${LOT} nouveaux duels.`;
-  const response = await getClient().beta.messages.parse({
+  const r = await getClient().beta.messages.parse({
     model: MODELE_DUELS,
-    max_tokens: 8000,
-    output_config: { effort: "low", format: betaZodOutputFormat(LotSchema) },
+    max_tokens: 6000,
+    output_config: { effort: "low", format: betaZodOutputFormat(TriSchema) },
     system: [
-      { type: "text", text: ROLE_DUELS },
-      { type: "text", text: renderUserContext(profile, journal), cache_control: { type: "ephemeral" } },
+      { type: "text", text: ROLE },
+      { type: "text", text: renderUserContext(getProfile(userId), journal), cache_control: { type: "ephemeral" } },
     ],
-    messages: [{ role: "user", content: user }],
+    messages: [{ role: "user", content: `${historique(userId)}\n\nPropose ${LOT_TRI} nouvelles œuvres à TRIER.` }],
   });
-  const usage = {
-    cout_usd: coutAppel(MODELE_DUELS, response.usage) ?? 0,
-    input: response.usage.input_tokens + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0),
-    output: response.usage.output_tokens,
-  };
-  console.log(`[duels] lot Haiku : ${usage.input} tokens entrée, ${usage.output} sortie, ${usage.cout_usd.toFixed(4)} $`);
-  if (response.stop_reason === "refusal" || !response.parsed_output) return usage;
+  const usage = usageDe(r.usage);
+  console.log(`[affiner] lot tri : ${usage.input} entrée, ${usage.output} sortie, ${usage.cout_usd.toFixed(4)} $`);
+  if (!r.parsed_output) return usage;
 
-  // Ce qu'il ne faut pas reproposer : journal + duels déjà générés (par id TMDB, sinon par titre).
-  const cles = new Set<string>();
-  for (const e of journal) if (e.tmdb_id && e.tmdb_media) cles.add(`${e.tmdb_media}:${e.tmdb_id}`);
-  for (const o of joues) if (o.tmdb_id) cles.add(`${o.media}:${o.tmdb_id}`);
-  const titresConnus = [...journal.map((e) => e.titre), ...joues.flatMap((o) => [o.titre, o.titre_vo])];
-  const connu = (o: Oeuvre) =>
-    (o.tmdb_id !== null && cles.has(`${o.media}:${o.tmdb_id}`)) ||
-    titresConnus.some((t) => sameTitle(t, o.titre) || sameTitle(t, o.titre_vo));
-
-  const resoudre = async (x: z.infer<typeof OeuvreSchema>): Promise<Oeuvre | null> => {
-    const media = x.type === "film" ? "movie" : "tv";
-    const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media, tmdb_id: null, poster: null };
-    if (!tmdbConfigured()) return base;
-    const m = await findTitle(media, [x.titre_vo, x.titre_vf], x.annee);
-    if (!m) return null; // titre inventé ou introuvable : on écarte la paire
-    return { ...base, tmdb_id: m.id, poster: m.poster, titre: m.titre || base.titre, annee: m.annee ?? base.annee };
-  };
-
-  const insert = getDb().prepare("INSERT INTO duels (user_id, axe, a, b) VALUES (?, ?, ?, ?)");
-  const paires = await Promise.all(response.parsed_output.paires.map(async (p) => ({ p, a: await resoudre(p.a), b: await resoudre(p.b) })));
-  for (const { p, a, b } of paires) {
-    if (!a || !b || connu(a) || connu(b) || (a.tmdb_id && a.tmdb_id === b.tmdb_id && a.media === b.media)) continue;
-    insert.run(userId, p.axe.slice(0, 120), JSON.stringify(a), JSON.stringify(b));
-    for (const o of [a, b]) {
-      if (o.tmdb_id) cles.add(`${o.media}:${o.tmdb_id}`);
-      titresConnus.push(o.titre, o.titre_vo);
-    }
+  const deja = tris(userId).map((x) => voeuvre(x.oeuvre));
+  const cles = new Set<string>([
+    ...journal.filter((e) => e.tmdb_id).map((e) => `${e.tmdb_media}:${e.tmdb_id}`),
+    ...deja.filter((o) => o.tmdb_id).map((o) => `${o.media}:${o.tmdb_id}`),
+  ]);
+  const titres = [...journal.map((e) => e.titre), ...deja.flatMap((o) => [o.titre, o.titre_vo])];
+  const insert = db().prepare("INSERT INTO tri (user_id, axe, oeuvre) VALUES (?, ?, ?)");
+  const trouvees = await Promise.all(
+    r.parsed_output.oeuvres.map(async (x) => {
+      const media = x.type === "film" ? "movie" : "tv";
+      const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media, categorie: x.type, tmdb_id: null, poster: null };
+      if (!tmdbConfigured()) return { axe: x.axe, o: base };
+      const m = await findTitle(media, [x.titre_vo, x.titre_vf], x.annee).catch(() => null);
+      return m ? { axe: x.axe, o: { ...base, tmdb_id: m.id, poster: m.poster, titre: m.titre || base.titre, annee: m.annee ?? base.annee } } : null;
+    }),
+  );
+  for (const t of trouvees) {
+    if (!t) continue;
+    const { o } = t;
+    if ((o.tmdb_id && cles.has(`${o.media}:${o.tmdb_id}`)) || titres.some((x) => sameTitle(x, o.titre) || sameTitle(x, o.titre_vo))) continue;
+    insert.run(userId, t.axe.slice(0, 120), JSON.stringify(o));
+    if (o.tmdb_id) cles.add(`${o.media}:${o.tmdb_id}`);
+    titres.push(o.titre, o.titre_vo);
   }
   return usage;
 }
 
-// Une seule génération à la fois par personne.
+const paireCle = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+
+async function genererDuels(userId: number): Promise<Usage> {
+  const pool = aimees(listJournal(userId));
+  if (pool.length < 4) return ZERO;
+  const jouees = new Set(
+    duels(userId).flatMap((x) => {
+      const a = voeuvre(x.a).journal_id;
+      const b = voeuvre(x.b).journal_id;
+      return a && b ? [paireCle(a, b)] : [];
+    }),
+  );
+  const liste = pool.map((e) => `#${e.id} [${e.categorie}] ${e.titre}${e.note !== null ? ` — ${e.note}/10` : ""}${e.plu ? ` — plu : ${e.plu}` : ""}`).join("\n");
+  const r = await getClient().beta.messages.parse({
+    model: MODELE_DUELS,
+    max_tokens: 3000,
+    output_config: { effort: "low", format: betaZodOutputFormat(DuelsSchema) },
+    system: ROLE,
+    messages: [
+      {
+        role: "user",
+        content: `${historique(userId)}\n\n## Œuvres vues et aimées (utilise les #id)\n${liste}\n\nPropose ${LOT_DUELS} DUELS entre ces œuvres, jamais une paire déjà jouée.`,
+      },
+    ],
+  });
+  const usage = usageDe(r.usage);
+  console.log(`[affiner] lot duels : ${usage.input} entrée, ${usage.output} sortie, ${usage.cout_usd.toFixed(4)} $`);
+  if (!r.parsed_output) return usage;
+
+  const versOeuvre = async (e: JournalEntry): Promise<Oeuvre> => ({
+    titre: e.titre.replace(/\s*\((19|20)\d{2}\)\s*$/, ""),
+    titre_vo: "",
+    annee: Number(e.titre.match(/\((19|20)\d{2}\)/)?.[0].slice(1, 5)) || null,
+    media: e.tmdb_media,
+    categorie: e.categorie,
+    tmdb_id: e.tmdb_id,
+    poster: e.tmdb_id && e.tmdb_media ? await posterOf(e.tmdb_media, e.tmdb_id).catch(() => null) : null,
+    journal_id: e.id,
+  });
+  const insert = db().prepare("INSERT INTO duels (user_id, axe, a, b) VALUES (?, ?, ?, ?)");
+  for (const p of r.parsed_output.paires) {
+    const a = pool.find((e) => e.id === p.id_a);
+    const b = pool.find((e) => e.id === p.id_b);
+    if (!a || !b || a.id === b.id || jouees.has(paireCle(a.id, b.id))) continue;
+    jouees.add(paireCle(a.id, b.id));
+    insert.run(userId, p.axe.slice(0, 120), JSON.stringify(await versOeuvre(a)), JSON.stringify(await versOeuvre(b)));
+  }
+  return usage;
+}
+
 const enCours = new Map<number, Promise<Usage>>();
 
-/** Remplit la file d'attente si elle descend sous `min` duels. */
-export function remplirFile(userId: number, min = 2): Promise<Usage | null> {
-  if (etatDuels(userId).enAttente >= min) return Promise.resolve(null);
+/** Garde quelques affiches et un duel d'avance (génération en arrière-plan, une à la fois). */
+export function remplir(userId: number): Promise<Usage> {
   const deja = enCours.get(userId);
   if (deja) return deja;
   const p = (async () => {
-    let total: Usage = { cout_usd: 0, input: 0, output: 0 };
-    // Deux essais au plus si TMDB a écarté toutes les paires.
-    for (let i = 0; i < 2 && etatDuels(userId).enAttente < min; i++) {
-      const u = await genererLot(userId);
-      total = { cout_usd: total.cout_usd + u.cout_usd, input: total.input + u.input, output: total.output + u.output };
+    let u = ZERO;
+    if (tris(userId).filter((x) => !x.reponse).length < 3) {
+      u = ajoute(u, await genererTri(userId));
+      if (tris(userId).filter((x) => !x.reponse).length === 0) u = ajoute(u, await genererTri(userId));
     }
-    return total;
+    if (!duels(userId).some((x) => !x.choix) && aimees(listJournal(userId)).length >= 4) u = ajoute(u, await genererDuels(userId));
+    return u;
   })().finally(() => enCours.delete(userId));
   enCours.set(userId, p);
   return p;
 }
 
-/** Enregistre la réponse ; les œuvres vues (et une préférée pas encore vue) vont dans le journal. */
-export function repondre(userId: number, id: number, choix: Choix, vuA: boolean, vuB: boolean): boolean {
-  const l = getDb().prepare("SELECT id, axe, a, b, choix, vu_a, vu_b FROM duels WHERE id = ? AND user_id = ?").get(id, userId) as unknown as
-    | Ligne
-    | undefined;
-  if (!l || l.choix) return false;
-  if (choix === "passe") vuA = vuB = false;
-  getDb()
-    .prepare("UPDATE duels SET choix = ?, vu_a = ?, vu_b = ?, repondu_at = datetime('now') WHERE id = ?")
-    .run(choix, vuA ? 1 : 0, vuB ? 1 : 0, id);
-  if (choix === "passe") return true;
+// ---------- Réponses ----------
 
-  const { a, b } = versDuel(l);
-  const journal = listJournal(userId);
-  const ajouter = (o: Oeuvre, vu: boolean, prefere: boolean, autre: Oeuvre) => {
-    if (!vu && !prefere) return; // pas vu et pas tenté : rien à noter
-    if (o.tmdb_id && journal.some((e) => e.tmdb_id === o.tmdb_id && e.tmdb_media === o.media)) return;
-    if (journal.some((e) => sameTitle(e.titre, o.titre))) return;
-    addJournal(userId, {
-      categorie: o.media === "movie" ? "film" : "serie",
-      titre: o.annee ? `${o.titre} (${o.annee})` : o.titre,
-      type: null,
-      statut: vu ? "Vu" : "À voir / lire",
-      progression: null,
-      note: null,
-      plu: prefere ? (vu ? `Préféré à « ${autre.titre} » (duel)` : `Tenté face à « ${autre.titre} » (duel)`) : null,
-      deplu: vu && choix === "aucun" ? `Pas convaincu face à « ${autre.titre} » (duel)` : null,
-      possede: false,
-      support: null,
-      possede_detail: null,
-      tmdb_id: o.tmdb_id,
-      tmdb_media: o.tmdb_id ? o.media : null,
-    });
+/** Enregistre une réponse de tri ; l'œuvre part dans le journal avec le bon statut. */
+export function repondreTri(userId: number, id: number, reponse: ReponseTri): boolean {
+  const l = db().prepare("SELECT id, axe, oeuvre, reponse FROM tri WHERE id = ? AND user_id = ?").get(id, userId) as unknown as LigneTri | undefined;
+  if (!l || l.reponse) return false;
+  db().prepare("UPDATE tri SET reponse = ?, repondu_at = datetime('now') WHERE id = ?").run(reponse, id);
+  if (reponse === "bof") return true;
+  const o = voeuvre(l.oeuvre);
+  const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media };
+  const patchs: Record<Exclude<ReponseTri, "bof">, Parameters<typeof appliquerPatch>[1]> = {
+    vu_aime: { ...base, statut: "Vu", plu: "Aimé (tri rapide)" },
+    vu_moyen: { ...base, statut: "Vu", deplu: "Avis mitigé (tri rapide)" },
+    vu_pas_aime: { ...base, statut: "Vu", deplu: "Pas aimé (tri rapide)" },
+    reprendre: { ...base, statut: "À reprendre", motif_arret: "decroche" },
+    drop_decroche: { ...base, statut: "Abandonné", motif_arret: "decroche" },
+    drop_pas_aime: { ...base, statut: "Abandonné", motif_arret: "pas_aime" },
+    tente: { ...base, statut: "À voir / lire" },
   };
-  ajouter(a, vuA, choix === "a" || choix === "deux", b);
-  ajouter(b, vuB, choix === "b" || choix === "deux", a);
-  dedupeJournal(userId);
+  appliquerPatch(userId, patchs[reponse]);
   return true;
 }
 
+export function repondreDuel(userId: number, id: number, choix: ChoixDuel): boolean {
+  const res = db()
+    .prepare("UPDATE duels SET choix = ?, repondu_at = datetime('now') WHERE id = ? AND user_id = ? AND choix IS NULL")
+    .run(choix, id, userId);
+  return Number(res.changes) > 0;
+}
+
+// ---------- Synthèse ----------
+
 const TOUS_GENRES = SOUS_GENRES.flatMap((g) => g.items);
 const SyntheseSchema = z.object({
-  references: z.array(z.string()).describe("5 à 10 œuvres de référence tirées des duels, au format « Titre (année) »"),
+  references: z.array(z.string()).describe("5 à 10 œuvres de référence, prises dans la liste fournie, de la plus importante à la moins importante"),
   aimes: z.array(z.string()).describe("sous-genres aimés, pris UNIQUEMENT dans la liste fournie"),
   evites: z.array(z.string()).describe("sous-genres à éviter, pris UNIQUEMENT dans la liste fournie"),
-  resume: z.string().describe("2 phrases : ce que les duels révèlent de ses goûts"),
+  resume: z.string().describe("2 phrases : ce que ses réponses révèlent de ses goûts"),
 });
-export const MARQUEUR = "Préférés en duel :";
+export const MARQUEUR = "Préférés (Affiner mes goûts) :";
 
-/** Résume les duels et met à jour le profil (références + sous-genres), sans rien effacer. */
+/** Résume tri + duels et met à jour le profil (références classées + sous-genres), sans rien effacer. */
 export async function synthese(userId: number): Promise<{ resume: string; usage: Usage }> {
   const profile = getProfile(userId);
-  // Les œuvres qu'il a vraiment choisies : les références ne peuvent venir que de là.
-  const preferes = lignes(userId).flatMap((l) => {
-    const a = JSON.parse(l.a) as Oeuvre;
-    const b = JSON.parse(l.b) as Oeuvre;
-    const fmt = (o: Oeuvre) => (o.annee ? `${o.titre} (${o.annee})` : o.titre);
-    return l.choix === "a" ? [fmt(a)] : l.choix === "b" ? [fmt(b)] : l.choix === "deux" ? [fmt(a), fmt(b)] : [];
-  });
-  const response = await getClient().beta.messages.parse({
+  // Candidats aux références : œuvres aimées, classées par victoires en duel.
+  const pool = aimees(listJournal(userId));
+  const victoires = new Map<number, number>();
+  for (const x of duels(userId)) {
+    const a = voeuvre(x.a).journal_id ?? 0;
+    const b = voeuvre(x.b).journal_id ?? 0;
+    if (x.choix === "a" || x.choix === "deux") victoires.set(a, (victoires.get(a) ?? 0) + 1);
+    if (x.choix === "b" || x.choix === "deux") victoires.set(b, (victoires.get(b) ?? 0) + 1);
+  }
+  const candidats = [...pool].sort((x, y) => (victoires.get(y.id) ?? 0) - (victoires.get(x.id) ?? 0) || (y.note ?? 0) - (x.note ?? 0));
+  const liste = candidats.map((e) => `${e.titre} (victoires en duel : ${victoires.get(e.id) ?? 0})`);
+
+  const r = await getClient().beta.messages.parse({
     model: MODELE_DUELS,
     max_tokens: 4000,
     output_config: { effort: "medium", format: betaZodOutputFormat(SyntheseSchema) },
-    system: `Tu analyses les réponses d'un jeu « Tu préfères… ? » pour mettre à jour un profil de goûts.
+    system: `Tu analyses les réponses de « Affiner mes goûts » pour mettre à jour un profil.
 Sous-genres autorisés : ${TOUS_GENRES.join(", ")}.
-Ne retiens un sous-genre que s'il ressort nettement de plusieurs duels. Profil actuel : aimés = ${profile.prefs.aimes.join(", ") || "aucun"} ; à éviter = ${profile.prefs.evites.join(", ") || "aucun"}.`,
+Ne retiens un sous-genre que s'il ressort nettement de plusieurs réponses. Profil actuel : aimés = ${profile.prefs.aimes.join(", ") || "aucun"} ; à éviter = ${profile.prefs.evites.join(", ") || "aucun"}.`,
     messages: [
       {
         role: "user",
-        content: `${historique(lignes(userId))}\n\nŒuvres qu'il a choisies (les références se prennent UNIQUEMENT dans cette liste, recopiées telles quelles) :\n${preferes.join("\n")}`,
+        content: `${historique(userId)}\n\n## Œuvres vues et aimées (références à prendre UNIQUEMENT ici, titres recopiés tels quels)\n${liste.join("\n")}`,
       },
     ],
   });
-  const usage = {
-    cout_usd: coutAppel(MODELE_DUELS, response.usage) ?? 0,
-    input: response.usage.input_tokens,
-    output: response.usage.output_tokens,
-  };
-  const s = response.parsed_output;
+  const usage = usageDe(r.usage);
+  const s = r.parsed_output;
   if (!s) throw new Error("Synthèse incomplète, réessaie.");
 
   const prefs = { ...profile.prefs };
-  const aimes = s.aimes.filter((g) => TOUS_GENRES.includes(g));
-  prefs.aimes = [...new Set([...prefs.aimes, ...aimes])];
+  prefs.aimes = [...new Set([...prefs.aimes, ...s.aimes.filter((g) => TOUS_GENRES.includes(g))])];
   prefs.evites = [...new Set([...prefs.evites, ...s.evites.filter((g) => TOUS_GENRES.includes(g) && !prefs.aimes.includes(g))])];
-  const refs = s.references.filter((r) => preferes.some((p) => sameTitle(p, r))).slice(0, 10);
-  const ligne = `${MARQUEUR} ${(refs.length ? refs : preferes.slice(0, 10)).join(", ")}`;
-  const autres = prefs.references.split("\n").filter((x) => !x.startsWith(MARQUEUR));
-  prefs.references = [...autres.filter((x) => x.trim()), ligne].join("\n");
+  const refs = s.references.filter((x) => candidats.some((e) => sameTitle(e.titre, x))).slice(0, 10);
+  const retenues = refs.length ? refs : candidats.slice(0, 8).map((e) => e.titre);
+  const autres = prefs.references.split("\n").filter((x) => x.trim() && !x.startsWith(MARQUEUR) && !x.startsWith("Préférés en duel :"));
+  prefs.references = [...autres, `${MARQUEUR} ${retenues.join(", ")}`].join("\n");
   saveProfile(userId, { ...profile, prefs });
   return { resume: s.resume, usage };
 }

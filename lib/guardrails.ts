@@ -19,7 +19,9 @@ export interface Candidate {
 }
 
 const DEJA_FAIT = new Set(["Vu", "Lu", "Abandonné"]);
-const EN_COURS = new Set(["En cours", "À reprendre"]);
+const STATUTS_EN_COURS = new Set(["En cours", "À reprendre"]);
+// Pas fini : risque de spoiler sur la suite (y compris un abandon « décroché », qu'il pourrait reprendre).
+const EN_COURS = { has: (s: string, e?: { motif_arret?: string | null }) => STATUTS_EN_COURS.has(s) || (s === "Abandonné" && e?.motif_arret === "decroche") };
 
 function dejaLa(e: JournalEntry): string {
   return e.statut === "À voir / lire" ? `déjà dans ta liste à voir (${e.titre})` : `déjà « ${e.statut} » dans le journal (${e.titre})`;
@@ -92,7 +94,7 @@ export function exclusionReason(c: Candidate, journal: JournalEntry[]): string |
   if (c.tmdb_collection) {
     const hit = journal.find((e) => e.tmdb_collection === c.tmdb_collection);
     if (hit) {
-      return EN_COURS.has(hit.statut)
+      return EN_COURS.has(hit.statut, hit)
         ? `même saga que « ${hit.titre} », en cours : risque de spoiler`
         : `même saga que « ${hit.titre} » (${hit.statut === "À voir / lire" ? "déjà dans ta liste" : hit.statut})`;
     }
@@ -109,7 +111,7 @@ export function exclusionReason(c: Candidate, journal: JournalEntry[]): string |
 
   // Même titre qu'une œuvre en cours, mais dans un autre format : c'est une adaptation
   for (const e of journal) {
-    if (!EN_COURS.has(e.statut) || e.categorie === c.categorie) continue;
+    if (!EN_COURS.has(e.statut, e) || e.categorie === c.categorie) continue;
     if (sameTitle(e.titre, c.titre_vf) || sameTitle(e.titre, c.titre_vo)) {
       return `adaptation de « ${e.titre} », en cours (${e.progression ?? "progression inconnue"}) : risque de spoiler`;
     }
@@ -122,7 +124,7 @@ export function exclusionReason(c: Candidate, journal: JournalEntry[]): string |
     if (lien.relation === "meme_oeuvre") {
       return dejaLa(e);
     }
-    if (EN_COURS.has(e.statut)) {
+    if (EN_COURS.has(e.statut, e)) {
       return `${lien.relation.replace("_", "-")} de « ${e.titre} », en cours (${e.progression ?? "progression inconnue"}) : risque de spoiler`;
     }
   }

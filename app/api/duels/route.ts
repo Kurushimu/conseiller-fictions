@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
-import { CHOIX, etatDuels, OBJECTIF, remplirFile, repondre, synthese, type Choix } from "@/lib/duels";
+import { CHOIX_DUEL, etat, OBJECTIF, prochain, remplir, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
+import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-/** Prépare le prochain duel (en attend un s'il n'y en a aucun) et en génère d'avance en arrière-plan. */
-async function etatAvecSuite(userId: number) {
-  if (!etatDuels(userId).prochain) await remplirFile(userId, 1);
-  remplirFile(userId, 3).catch((e) => console.error("Duels (arrière-plan) :", e));
-  return etatDuels(userId);
+/** Renvoie la prochaine question (en attend une si la file est vide) et prépare la suite en arrière-plan. */
+async function suite(userId: number) {
+  if (!prochain(userId)) await remplir(userId);
+  remplir(userId).catch((e) => console.error("Affiner (arrière-plan) :", e));
+  return { ...etat(userId), prochain: prochain(userId) };
 }
 
-function sansCle() {
-  return process.env.ANTHROPIC_API_KEY
-    ? null
-    : NextResponse.json({ error: "Clé ANTHROPIC_API_KEY manquante (voir le README)." }, { status: 500 });
-}
+const sansCle = () =>
+  process.env.ANTHROPIC_API_KEY ? null : NextResponse.json({ error: "Clé ANTHROPIC_API_KEY manquante (voir le README)." }, { status: 500 });
 
 export async function GET() {
   const { user, denied } = await requireUser();
@@ -24,31 +22,39 @@ export async function GET() {
   const manque = sansCle();
   if (manque) return manque;
   try {
-    return NextResponse.json(await etatAvecSuite(user.id));
+    return NextResponse.json(await suite(user.id));
   } catch (e) {
     console.error(e);
-    return NextResponse.json({ error: "Impossible de préparer un duel, réessaie." }, { status: 502 });
+    return NextResponse.json({ error: "Impossible de préparer la suite, réessaie." }, { status: 502 });
   }
 }
 
+/** { type: "tri", id, reponse } | { type: "duel", id, choix } | { type: "synthese" } */
 export async function POST(req: Request) {
   const { user, denied } = await requireUser();
   if (denied) return denied;
   const manque = sansCle();
   if (manque) return manque;
-  const body = (await req.json().catch(() => ({}))) as { id?: unknown; choix?: unknown; vu_a?: unknown; vu_b?: unknown };
-  if (typeof body.id !== "number" || !CHOIX.includes(body.choix as Choix)) {
-    return NextResponse.json({ error: "Réponse invalide." }, { status: 400 });
-  }
-  const avant = etatDuels(user.id).repondus;
-  repondre(user.id, body.id, body.choix as Choix, body.vu_a === true, body.vu_b === true);
+  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown };
   try {
+    if (b.type === "synthese") {
+      if (etat(user.id).repondus < 10) return NextResponse.json({ error: "Réponds à au moins 10 questions d'abord." }, { status: 400 });
+      return NextResponse.json({ ...(await suite(user.id)), resume: (await synthese(user.id)).resume });
+    }
+    const avant = etat(user.id).repondus;
+    if (b.type === "tri" && typeof b.id === "number" && REPONSES_TRI.includes(b.reponse as ReponseTri)) {
+      repondreTri(user.id, b.id, b.reponse as ReponseTri);
+      await linkJournalAtMost(user.id, 3000);
+    } else if (b.type === "duel" && typeof b.id === "number" && CHOIX_DUEL.includes(b.choix as ChoixDuel)) {
+      repondreDuel(user.id, b.id, b.choix as ChoixDuel);
+    } else {
+      return NextResponse.json({ error: "Réponse invalide." }, { status: 400 });
+    }
     // Pile à l'objectif : le profil est mis à jour automatiquement.
-    let resume: string | null = null;
-    if (avant < OBJECTIF && etatDuels(user.id).repondus >= OBJECTIF) resume = (await synthese(user.id)).resume;
-    return NextResponse.json({ ...(await etatAvecSuite(user.id)), resume });
+    const resume = avant < OBJECTIF && etat(user.id).repondus >= OBJECTIF ? (await synthese(user.id)).resume : null;
+    return NextResponse.json({ ...(await suite(user.id)), resume });
   } catch (e) {
     console.error(e);
-    return NextResponse.json({ error: "Réponse enregistrée, mais le duel suivant n'a pas pu être préparé. Réessaie." }, { status: 502 });
+    return NextResponse.json({ error: "Réponse enregistrée, mais la suite n'a pas pu être préparée. Réessaie." }, { status: 502 });
   }
 }

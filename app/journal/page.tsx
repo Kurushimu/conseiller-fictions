@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Nettoyage from "@/components/Nettoyage";
 import { api } from "@/lib/client";
 import { STATUTS, TYPES, type Categorie, type JournalEntry, type JournalInput } from "@/lib/types";
 import { STATUT_CLASS } from "@/lib/ui";
@@ -119,6 +120,7 @@ export default function Journal() {
       <h1>Mon journal</h1>
       <p className="sub">Ce que tu as vu, lu, commencé ou envie de découvrir. Le conseiller s&apos;en sert à chaque demande.{" "}
         <a href="/profil#letterboxd">Importer depuis Letterboxd</a></p>
+      <Nettoyage onFini={load} />
       {nbIntrouvables > 0 && (
         <p className="muted">
           ⚠️ {nbIntrouvables} œuvre(s) pas trouvée(s) sur TMDB : le conseiller risque de te les reproposer.

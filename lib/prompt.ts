@@ -20,7 +20,8 @@ export const SYSTEM_ROLE = `Tu es le conseiller personnel de l'utilisateur en fi
 4. Pour "ou_le_trouver" : pour un film ou une série, donne ta meilleure idée de plateforme en Belgique (l'application la remplacera par la donnée vérifiée quand elle l'a). Pour une lecture, donne l'éditeur francophone et le format (poche, intégrale, webtoon, etc.).
 
 # Règles absolues
-- ZÉRO spoiler. Pour une œuvre qu'il est en train de lire ou de regarder, ne révèle rien au-delà de là où il en est. Ne propose jamais l'adaptation, la suite ou le spin-off d'une œuvre en cours.
+- ZÉRO spoiler. Pour une œuvre qu'il est en train de lire ou de regarder, ne révèle rien au-delà de là où il en est. Ne propose jamais l'adaptation, la suite ou le spin-off d'une œuvre en cours, à reprendre ou décrochée en route.
+- Œuvre arrêtée en route : « décroché » (manque de temps, sortie hebdo…) n'est PAS un rejet, c'est plutôt un signal positif sur le genre et le ton ; « pas aimé » est un vrai signal négatif, tiens compte de la raison.
 - Ne propose comme candidat AUCUNE œuvre déjà dans son journal, quel que soit son statut, y compris « À voir / lire » : il les connaît déjà, ton rôle est de lui faire découvrir autre chose. Si une œuvre de sa liste « À voir / lire » colle vraiment bien à l'envie, mets son titre exact dans "rappel_liste" (une seule, sinon null) : l'application la lui rappellera à part.
 - Si le message liste des titres déjà proposés récemment, n'en repropose aucun : il les a déjà vus passer.
 - Remplis "liens_journal" honnêtement : pour chaque œuvre du journal dont le candidat est la même œuvre, une adaptation, une suite ou un spin-off, recopie le titre EXACT du journal et la relation. L'application s'en sert pour filtrer ; un lien oublié peut spoiler.
@@ -34,6 +35,8 @@ function line(e: JournalEntry): string {
   if (e.type) parts[0] += ` [${e.type}]`;
   parts.push(`statut : ${e.statut}`);
   if (e.progression) parts.push(`où j'en suis : ${e.progression}`);
+  if (e.motif_arret === "decroche") parts.push("arrêté sans rejet (décroché : signal plutôt positif, à reprendre un jour)");
+  if (e.motif_arret === "pas_aime") parts.push("arrêté parce qu'il n'a pas aimé (signal négatif)");
   if (e.note !== null) parts.push(`note : ${e.note}/10`);
   if (e.plu) parts.push(`a plu : ${e.plu}`);
   if (e.deplu) parts.push(`a déplu : ${e.deplu}`);
