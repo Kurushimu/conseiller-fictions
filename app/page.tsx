@@ -187,6 +187,9 @@ export default function Home() {
           {result.recommandations.map((r) => (
             <RecoCard key={r.slot + r.titre_vf} r={r} mine={mine} />
           ))}
+          {result.rappel_liste && (
+            <div className="card">📌 Dans ta liste « À voir », ça colle aussi : <strong>{result.rappel_liste}</strong></div>
+          )}
           {result.question && <div className="card">💬 {result.question}</div>}
           {result.exclus.length > 0 && (
             <details>

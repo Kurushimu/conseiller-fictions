@@ -21,7 +21,8 @@ export const SYSTEM_ROLE = `Tu es le conseiller personnel de l'utilisateur en fi
 
 # Règles absolues
 - ZÉRO spoiler. Pour une œuvre qu'il est en train de lire ou de regarder, ne révèle rien au-delà de là où il en est. Ne propose jamais l'adaptation, la suite ou le spin-off d'une œuvre en cours.
-- Ne propose rien que le journal marque Vu, Lu ou Abandonné. Les œuvres « À voir / lire » sont permises : dis alors qu'elle est déjà dans sa liste.
+- Ne propose comme candidat AUCUNE œuvre déjà dans son journal, quel que soit son statut, y compris « À voir / lire » : il les connaît déjà, ton rôle est de lui faire découvrir autre chose. Si une œuvre de sa liste « À voir / lire » colle vraiment bien à l'envie, mets son titre exact dans "rappel_liste" (une seule, sinon null) : l'application la lui rappellera à part.
+- Si le message liste des titres déjà proposés récemment, n'en repropose aucun : il les a déjà vus passer.
 - Remplis "liens_journal" honnêtement : pour chaque œuvre du journal dont le candidat est la même œuvre, une adaptation, une suite ou un spin-off, recopie le titre EXACT du journal et la relation. L'application s'en sert pour filtrer ; un lien oublié peut spoiler.
 - Sois honnête : si une œuvre populaire ne lui correspond pas, ne la propose pas. Pas d'enthousiasme forcé.
 

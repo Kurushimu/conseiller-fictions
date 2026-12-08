@@ -24,9 +24,13 @@ export interface JournalEntry {
   possede_detail: string | null;
   tmdb_id: number | null;
   tmdb_media: "movie" | "tv" | null;
+  /** Saga TMDB (collection) du film, pour écarter les autres films de la même saga. Géré par le serveur. */
+  tmdb_collection?: number | null;
+  /** Vrai quand le serveur a déjà cherché l'œuvre sur TMDB (trouvée ou non). Géré par le serveur. */
+  tmdb_checked?: boolean;
 }
 
-export type JournalInput = Omit<JournalEntry, "id">;
+export type JournalInput = Omit<JournalEntry, "id" | "tmdb_collection" | "tmdb_checked">;
 
 export interface Profile {
   texte: string;
@@ -67,6 +71,8 @@ export interface RecommendResult {
   recommandations: Recommendation[];
   mot_du_conseiller: string;
   question: string | null;
+  /** Une œuvre de sa liste « À voir / lire » qui colle à l'envie, rappelée à part (titre du journal). */
+  rappel_liste: string | null;
   exclus: string[]; // titres écartés par les garde-fous (pour transparence)
   usage: {
     input: number;

@@ -2,9 +2,9 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { exclusionReason } from "./guardrails";
+import { exclusionReason, sameTitle } from "./guardrails";
 import { renderUserContext, SYSTEM_ROLE } from "./prompt";
-import { findTitle, watchProviders } from "./tmdb";
+import { findTitle, movieCollection, watchProviders } from "./tmdb";
 import type { JournalEntry, Profile, Recommendation, RecommendResult } from "./types";
 
 // Sonnet 5.5 pour les recommandations (choix du projet). Haiku 5.5 viendra plus tard pour le « mode éco ».
@@ -33,6 +33,7 @@ const CandidatSchema = z.object({
 const ReponseSchema = z.object({
   mot_du_conseiller: z.string(),
   question: z.string().nullable(),
+  rappel_liste: z.string().nullable().describe("Titre exact d'une œuvre de sa liste « À voir / lire » qui colle à l'envie, ou null"),
   candidats: z.array(CandidatSchema),
 });
 
@@ -45,9 +46,12 @@ const getClient = () => (client ??= new Anthropic());
 
 export class ConseillerError extends Error {}
 
-async function askClaude(profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[]) {
+async function askClaude(profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[], recents: string[]) {
   const today = new Date().toLocaleDateString("fr-BE", { day: "numeric", month: "long", year: "numeric" });
   let userText = `Date du jour : ${today}.\n\nMon envie du moment :\n${envie}`;
+  if (recents.length) {
+    userText += `\n\nDéjà proposés récemment (ne les repropose pas) : ${recents.join(" ; ")}.`;
+  }
   if (deja_ecartes.length) {
     userText += `\n\nNe propose pas ces titres, déjà écartés : ${deja_ecartes.join(" ; ")}.`;
   }
@@ -102,9 +106,10 @@ function coutAppel(modele: string, u: Anthropic.Beta.BetaUsage): number | null {
   return (u.input_tokens * t.input + write * t.input * 1.25 + read * t.cache_read + u.output_tokens * t.output) / 1_000_000;
 }
 
-async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
-  const rec: Recommendation & { _c: Candidat } = {
+async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat; _collection: number | null }> {
+  const rec: Recommendation & { _c: Candidat; _collection: number | null } = {
     _c: c,
+    _collection: null,
     slot: c.slot,
     titre_vf: c.titre_vf,
     titre_vo: c.titre_vo,
@@ -128,7 +133,7 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
       rec.tmdb_id = match.id;
       rec.tmdb_media = match.media;
       rec.poster = match.poster;
-      rec.dispo = await watchProviders(media, match.id);
+      [rec.dispo, rec._collection] = await Promise.all([watchProviders(media, match.id), media === "movie" ? movieCollection(match.id) : null]);
     }
   } catch (err) {
     console.warn("TMDB indisponible :", err);
@@ -136,7 +141,7 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
   return rec;
 }
 
-export async function recommend(profile: Profile, journal: JournalEntry[], envie: string): Promise<RecommendResult> {
+export async function recommend(profile: Profile, journal: JournalEntry[], envie: string, recents: string[] = []): Promise<RecommendResult> {
   const usage: RecommendResult["usage"] = {
     input: 0,
     cache_read: 0,
@@ -150,10 +155,11 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
   const retenus = new Map<string, Recommendation>();
   let mot = "";
   let question: string | null = null;
+  let rappel: string | null = null;
 
   // Au plus 2 appels : le second seulement si les garde-fous ont vidé une case.
   for (let essai = 0; essai < 2 && retenus.size < SLOTS.length; essai++) {
-    const { data, usage: u, modele, fallback } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]));
+    const { data, usage: u, modele, fallback } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents);
     if (!usage.modeles.includes(modele)) usage.modeles.push(modele);
     usage.fallback ||= fallback;
     const cout = coutAppel(modele, u);
@@ -165,18 +171,24 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
     if (!mot) {
       mot = data.mot_du_conseiller;
       question = data.question;
+      // Rappel d'une œuvre de sa liste : seulement si elle y est vraiment, avec son titre du journal.
+      const t = data.rappel_liste;
+      const e = t ? journal.find((j) => j.statut === "À voir / lire" && (j.titre === t || sameTitle(j.titre, t))) : undefined;
+      rappel = e?.titre ?? null;
     }
 
     const candidats = data.candidats.filter((c) => !retenus.has(c.slot));
     const enrichis = await Promise.all(candidats.map(enrich));
     for (const r of enrichis) {
       if (retenus.has(r.slot)) continue;
-      const raison = exclusionReason({ ...r._c, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media }, journal);
+      const raison =
+        exclusionReason({ ...r._c, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media, tmdb_collection: r._collection }, journal) ??
+        (recents.some((t) => sameTitle(t, r.titre_vf) || sameTitle(t, r.titre_vo)) ? "déjà proposé récemment" : null);
       if (raison) {
         exclus.push(`${r.titre_vf} — ${raison}`);
         continue;
       }
-      const { _c, ...rec } = r;
+      const { _c, _collection, ...rec } = r;
       retenus.set(r.slot, rec);
     }
   }
@@ -185,6 +197,7 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
     recommandations: SLOTS.flatMap((s) => (retenus.has(s) ? [retenus.get(s)!] : [])),
     mot_du_conseiller: mot,
     question,
+    rappel_liste: rappel,
     exclus,
     usage,
   };

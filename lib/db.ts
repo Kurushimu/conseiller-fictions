@@ -53,6 +53,10 @@ export function getDb(): DatabaseSync {
       resultat TEXT NOT NULL
     );
   `);
+  // Colonnes ajoutées après coup : rattachement TMDB du journal (saga + « déjà cherché »).
+  const cols = (db.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("tmdb_collection")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_collection INTEGER");
+  if (!cols.includes("tmdb_checked")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_checked INTEGER NOT NULL DEFAULT 0");
   db.exec("PRAGMA foreign_keys = ON");
   return db;
 }
@@ -81,16 +85,18 @@ const PROFIL_VIDE = `Décris ici tes goûts en quelques lignes : tes films, sér
 
 // ---------- Journal ----------
 
-interface JournalRow extends Omit<JournalEntry, "possede"> {
+interface JournalRow extends Omit<JournalEntry, "possede" | "tmdb_checked"> {
   possede: number;
+  tmdb_checked: number;
 }
 
-const toEntry = (r: JournalRow): JournalEntry => ({ ...r, possede: r.possede === 1 });
+const toEntry = (r: JournalRow): JournalEntry => ({ ...r, possede: r.possede === 1, tmdb_checked: r.tmdb_checked === 1 });
 
 export function listJournal(userId: number): JournalEntry[] {
   const rows = getDb()
     .prepare(
-      `SELECT id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media
+      `SELECT id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media,
+              tmdb_collection, tmdb_checked
        FROM journal WHERE user_id = ? ORDER BY categorie, id`,
     )
     .all(userId) as unknown as JournalRow[];
@@ -116,9 +122,46 @@ export function addJournal(userId: number, e: JournalInput): number {
 }
 
 export function updateJournal(userId: number, id: number, e: JournalInput) {
+  const d = getDb();
+  const old = d.prepare("SELECT titre, categorie FROM journal WHERE id = ? AND user_id = ?").get(id, userId) as
+    | { titre: string; categorie: string }
+    | undefined;
+  // Titre ou catégorie changés : on oublie l'ancien rattachement TMDB, il sera recherché à nouveau.
+  const relier = !old || old.titre !== e.titre || old.categorie !== e.categorie;
+  const input = relier ? { ...e, tmdb_id: null, tmdb_media: null } : e;
+  d.prepare(`UPDATE journal SET ${COLS.map((c) => `${c} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ? AND user_id = ?`).run(
+    ...values(input),
+    id,
+    userId,
+  );
+  if (relier) d.prepare("UPDATE journal SET tmdb_collection = NULL, tmdb_checked = 0 WHERE id = ?").run(id);
+}
+
+/** Entrées films et séries pas encore rattachées à TMDB. */
+export function journalToLink(userId: number): JournalEntry[] {
+  return listJournal(userId).filter((e) => e.categorie !== "livre" && !e.tmdb_checked);
+}
+
+export function setJournalTmdb(id: number, link: { tmdb_id: number | null; tmdb_media: "movie" | "tv" | null; tmdb_collection: number | null }) {
   getDb()
-    .prepare(`UPDATE journal SET ${COLS.map((c) => `${c} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ? AND user_id = ?`)
-    .run(...values(e), id, userId);
+    .prepare("UPDATE journal SET tmdb_id = ?, tmdb_media = ?, tmdb_collection = ?, tmdb_checked = 1 WHERE id = ?")
+    .run(link.tmdb_id, link.tmdb_media, link.tmdb_collection, id);
+}
+
+/** Titres des recommandations montrées lors des dernières demandes (pour ne pas tourner en boucle). */
+export function recentRecoTitles(userId: number, demandes = 5): string[] {
+  const rows = getDb()
+    .prepare("SELECT resultat FROM reco_history WHERE user_id = ? ORDER BY id DESC LIMIT ?")
+    .all(userId, demandes) as unknown as { resultat: string }[];
+  const titres = new Set<string>();
+  for (const r of rows) {
+    try {
+      for (const x of (JSON.parse(r.resultat) as { recommandations?: { titre_vf: string }[] }).recommandations ?? []) titres.add(x.titre_vf);
+    } catch {
+      // ligne illisible : on l'ignore
+    }
+  }
+  return [...titres];
 }
 
 export function deleteJournal(userId: number, id: number) {

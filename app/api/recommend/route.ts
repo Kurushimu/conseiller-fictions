@@ -1,8 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
-import { getProfile, listJournal, logReco, recosToday } from "@/lib/db";
+import { getProfile, listJournal, logReco, recentRecoTitles, recosToday } from "@/lib/db";
 import { ConseillerError, recommend } from "@/lib/recommend";
+import { linkJournal } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -23,7 +24,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: `Tu as atteint la limite de ${LIMITE} demandes pour aujourd'hui. Reviens demain !` }, { status: 429 });
   }
   try {
-    const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim());
+    // Rattache à TMDB ce qui ne l'est pas encore (rapide : chaque entrée n'est cherchée qu'une fois).
+    await linkJournal(user.id);
+    const result = await recommend(getProfile(user.id), listJournal(user.id), envie.trim(), recentRecoTitles(user.id));
     logReco(user.id, envie.trim(), result);
     return NextResponse.json(result);
   } catch (err) {

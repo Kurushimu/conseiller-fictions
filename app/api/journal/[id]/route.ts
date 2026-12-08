@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
 import { deleteJournal, updateJournal } from "@/lib/db";
+import { linkJournal } from "@/lib/tmdbLink";
 import { STATUTS, type JournalInput } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -14,6 +15,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ error: "Titre et statut obligatoires." }, { status: 400 });
   }
   updateJournal(user.id, Number(id), body);
+  await linkJournal(user.id);
   return NextResponse.json({ ok: true });
 }
 

@@ -65,6 +65,71 @@ export async function findTitle(media: "movie" | "tv", titres: string[], annee: 
   return null;
 }
 
+/** Saga (collection TMDB) d'un film, ou null. */
+export async function movieCollection(id: number): Promise<number | null> {
+  const data = await get<{ belongs_to_collection: { id: number } | null }>(`/movie/${id}`);
+  return data?.belongs_to_collection?.id ?? null;
+}
+
+/**
+ * Rattache une entrée du journal à TMDB. Plus prudent que findTitle : le titre trouvé doit
+ * vraiment ressembler à celui du journal (sinon « MCU » tomberait sur n'importe quoi).
+ * « Baahubali: The Beginning (2015) » -> recherche « Baahubali: The Beginning », année 2015.
+ */
+export async function findJournalTitle(
+  media: "movie" | "tv",
+  titreJournal: string,
+  ressemble: (a: string, b: string) => boolean,
+): Promise<{ id: number | null; collection: number | null } | null> {
+  const annee = Number(titreJournal.match(/\b(19|20)\d{2}\b/)?.[0]) || null;
+  const query = titreJournal.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  if (!query) return null;
+  const yearParam = media === "movie" ? "year" : "first_air_date_year";
+  const saga = /\b(films|trilogie|saga|collection)\b/i.test(titreJournal);
+  for (const withYear of annee ? [true, false] : [false]) {
+    for (const language of ["fr-FR", "en-US"]) {
+      const data = await get<{ results: SearchResult[] }>(`/search/${media}`, {
+        query,
+        language,
+        [yearParam]: withYear ? annee! : undefined,
+      });
+      const hit = (data?.results ?? [])
+        .slice(0, 5)
+        .find((r) => [r.title, r.name, r.original_title, r.original_name].some((t) => t && ressemble(t, query)));
+      if (hit) {
+        if (media !== "movie") return { id: hit.id, collection: null };
+        // Saga : celle du film trouvé, sinon (ou pour « … (films) ») la recherche de saga par nom.
+        const propre = saga ? null : await movieCollection(hit.id);
+        return { id: hit.id, collection: propre ?? (await findCollection(query)) };
+      }
+    }
+  }
+  // Pas de film précis, mais une saga au nom évident (« Narnia », « Hunger Games (films) »).
+  if (media === "movie") {
+    const collection = await findCollection(query);
+    if (collection) return { id: null, collection };
+  }
+  return null;
+}
+
+const mots = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter((m) => m.length > 1 && !["le", "la", "les", "the", "de", "des", "du", "of"].includes(m));
+
+/** Saga TMDB dont le nom contient tous les mots du titre (« Narnia » -> « Le Monde de Narnia - Saga »). */
+async function findCollection(query: string): Promise<number | null> {
+  const voulu = mots(query);
+  if (!voulu.length) return null;
+  const data = await get<{ results: { id: number; name: string; original_name?: string }[] }>("/search/collection", { query, language: "fr-FR" });
+  const hit = (data?.results ?? []).slice(0, 3).find((c) => [c.name, c.original_name].some((n) => n && voulu.every((m) => mots(n).includes(m))));
+  return hit?.id ?? null;
+}
+
 interface ProviderRaw {
   provider_name: string;
   logo_path: string | null;

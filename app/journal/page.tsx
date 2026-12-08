@@ -111,11 +111,19 @@ export default function Journal() {
   }, []);
 
   const rows = items.filter((i) => i.categorie === cat);
+  const introuvable = (i: JournalEntry) => i.categorie !== "livre" && i.tmdb_checked && !i.tmdb_id && !i.tmdb_collection;
+  const nbIntrouvables = items.filter(introuvable).length;
 
   return (
     <>
       <h1>Mon journal</h1>
       <p className="sub">Ce que tu as vu, lu, commencé ou envie de découvrir. Le conseiller s&apos;en sert à chaque demande.</p>
+      {nbIntrouvables > 0 && (
+        <p className="muted">
+          ⚠️ {nbIntrouvables} œuvre(s) pas trouvée(s) sur TMDB : le conseiller risque de te les reproposer.
+          Corrige leur titre (titre exact, éventuellement avec l&apos;année entre parenthèses, une œuvre par ligne plutôt qu&apos;une saga entière).
+        </p>
+      )}
       <div className="tabs">
         {ONGLETS.map((o) => (
           <button key={o.cat} className={cat === o.cat ? "" : "ghost"} onClick={() => { setCat(o.cat); setEdit(null); }}>
@@ -134,6 +142,7 @@ export default function Journal() {
           <span className={`status st-${STATUT_CLASS[r.statut]}`}>{r.statut}</span>
           {r.note !== null && <span className="muted"> · {r.note}/10</span>}
           {r.possede && <span> · 📦</span>}
+          {introuvable(r) && <span className="muted"> · ⚠️ pas trouvé sur TMDB</span>}
           {r.progression && <div className="muted">{r.progression}</div>}
         </button>
       ))}

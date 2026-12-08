@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { findUser, getDb } from "../lib/db";
+import { linkJournal } from "../lib/tmdbLink";
 import type { Profile } from "../lib/types";
 
 type SeedRow = [string, string, string | null, string, string | null, number | null, string | null, string | null, boolean, string | null, string | null];
@@ -46,3 +47,11 @@ if (!user) {
 }
 importSeed(user.id);
 console.log(`Journal de départ importé dans le compte « ${user.username} ».`);
+
+// Rattache films et séries à TMDB (si la clé est dans .env.local).
+if (fs.existsSync(".env.local")) process.loadEnvFile(".env.local");
+linkJournal(user.id).then(({ relies, introuvables }) => {
+  if (!relies && !introuvables.length) return console.log("TMDB non configuré : rattachement fait plus tard par l'appli.");
+  console.log(`TMDB : ${relies} œuvre(s) rattachée(s).`);
+  if (introuvables.length) console.log(`Pas trouvées sur TMDB (à corriger dans le journal) : ${introuvables.join(" ; ")}`);
+});
