@@ -18,7 +18,7 @@ Version de test : gratuite, sans pub, comptes sur invitation pour une dizaine d'
   Si une reco est écartée, l'appli redemande une autre proposition.
 - **Limite par jour** et par personne (15 par défaut) pour protéger ton budget API.
 
-Sous le capot : Next.js, une base SQLite (un simple fichier), Claude Sonnet 5.5 via le SDK officiel
+Sous le capot : Next.js, la base SQLite intégrée à Node (un simple fichier, rien à compiler), Claude Sonnet 5.5 via le SDK officiel
 d'Anthropic (avec cache des instructions et du journal pour réduire le coût), et TMDB pour les affiches
 et la disponibilité sur les plateformes (données JustWatch).
 
@@ -29,13 +29,28 @@ dans le navigateur des utilisateurs, et les clés ne vivent que dans les variabl
 
 ## 1. Lancer l'appli sur ton ordinateur
 
-Il te faut [Node.js](https://nodejs.org) (version 20 ou plus, prends la « LTS »).
+Il te faut [Node.js](https://nodejs.org) (version 22.13 ou plus) et [Git](https://git-scm.com).
+
+> **Sous Windows (PowerShell)** : tape `npm.cmd` au lieu de `npm` dans toutes les commandes,
+> sinon PowerShell bloque le script npm. Les commandes Windows complètes sont juste en dessous.
 
 ```bash
 git clone https://github.com/Kurushimu/conseiller-fictions.git
 cd conseiller-fictions
 npm install
 ```
+
+Sous Windows, dans PowerShell :
+
+```powershell
+git clone https://github.com/Kurushimu/conseiller-fictions.git
+cd conseiller-fictions
+npm.cmd install
+Copy-Item .env.example .env.local
+notepad .env.local
+```
+
+Si tu avais déjà cloné le projet : `git pull` puis `npm.cmd install`.
 
 ### Tes clés, dans un fichier `.env.local`
 
@@ -53,7 +68,7 @@ et remplis les valeurs. **Ce fichier ne part jamais sur GitHub, et ne colle jama
 ### Démarrer
 
 ```bash
-npm run dev
+npm run dev          # Windows : npm.cmd run dev
 ```
 
 Ouvre http://localhost:3000, clique sur **Créer un compte** avec ton code d'invitation.
@@ -63,7 +78,7 @@ Ouvre http://localhost:3000, clique sur **Créer un compte** avec ton code d'inv
 Ton profil et ton journal actuels (58 œuvres) sont dans `data/seed.json`. Une fois ton compte créé :
 
 ```bash
-npm run seed -- ton-pseudo
+npm run seed -- ton-pseudo          # Windows : npm.cmd run seed -- ton-pseudo
 ```
 
 ⚠️ Ça remplace le profil et le journal de ce compte. Tes amis, eux, démarrent avec un compte vide
@@ -99,6 +114,7 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
   il faudra une licence commerciale avant de faire payer. L'appli affiche le logo TMDB, la mention
   « not endorsed or certified » et le crédit JustWatch, comme demandé par TMDB.
 - **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
+- Le message « ExperimentalWarning: SQLite is an experimental feature » au démarrage est normal : c'est la base intégrée à Node, tu peux l'ignorer.
 - Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.
 
 ## Développement

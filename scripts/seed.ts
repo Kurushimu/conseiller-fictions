@@ -12,7 +12,8 @@ type SeedRow = [string, string, string | null, string, string | null, number | n
 function importSeed(userId: number, file = path.join(process.cwd(), "data", "seed.json")) {
   const d = getDb();
   const data = JSON.parse(fs.readFileSync(file, "utf8")) as { profile: Profile; journal: SeedRow[] };
-  d.transaction(() => {
+  d.exec("BEGIN");
+  try {
     d.prepare("DELETE FROM journal WHERE user_id = ?").run(userId);
     d.prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue) VALUES (?, ?, ?, ?)").run(
       userId,
@@ -25,7 +26,11 @@ function importSeed(userId: number, file = path.join(process.cwd(), "data", "see
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const r of data.journal) ins.run(userId, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8] ? 1 : 0, r[9], r[10]);
-  })();
+    d.exec("COMMIT");
+  } catch (err) {
+    d.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 

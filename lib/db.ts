@@ -1,17 +1,18 @@
-import Database from "better-sqlite3";
+// Base SQLite intégrée à Node (node:sqlite) : rien à compiler, marche sous Windows, macOS et Linux.
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import type { JournalEntry, JournalInput, Profile } from "./types";
 
 const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "data", "conseiller.db");
 
-let db: Database.Database | null = null;
+let db: DatabaseSync | null = null;
 
-export function getDb(): Database.Database {
+export function getDb(): DatabaseSync {
   if (db) return db;
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  db = new Database(DB_PATH);
-  db.pragma("journal_mode = WAL");
+  db = new DatabaseSync(DB_PATH);
+  db.exec("PRAGMA journal_mode = WAL");
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +53,7 @@ export function getDb(): Database.Database {
       resultat TEXT NOT NULL
     );
   `);
-  db.pragma("foreign_keys = ON");
+  db.exec("PRAGMA foreign_keys = ON");
   return db;
 }
 
@@ -72,7 +73,7 @@ export function findUser(username: string): { id: number; username: string; pass
 }
 
 export function getUsername(id: number): string | null {
-  const r = getDb().prepare("SELECT username FROM users WHERE id = ?").get(id) as { username: string } | undefined;
+  const r = getDb().prepare("SELECT username FROM users WHERE id = ?").get(id) as unknown as { username: string } | undefined;
   return r?.username ?? null;
 }
 
@@ -92,17 +93,18 @@ export function listJournal(userId: number): JournalEntry[] {
       `SELECT id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media
        FROM journal WHERE user_id = ? ORDER BY categorie, id`,
     )
-    .all(userId) as JournalRow[];
+    .all(userId) as unknown as JournalRow[];
   return rows.map(toEntry);
 }
 
 const COLS = ["categorie", "titre", "type", "statut", "progression", "note", "plu", "deplu", "possede", "support", "possede_detail", "tmdb_id", "tmdb_media"] as const;
 
-function values(e: Partial<JournalInput>) {
+function values(e: Partial<JournalInput>): SQLInputValue[] {
   return COLS.map((c) => {
     const v = e[c];
     if (c === "possede") return v ? 1 : 0;
-    return v === undefined || v === "" ? null : v;
+    if (v === undefined || v === "" || typeof v === "boolean") return null;
+    return v;
   });
 }
 
@@ -148,6 +150,6 @@ export function logReco(userId: number, envie: string, resultat: unknown) {
 export function recosToday(userId: number): number {
   const r = getDb()
     .prepare("SELECT COUNT(*) AS n FROM reco_history WHERE user_id = ? AND created_at >= datetime('now', 'start of day')")
-    .get(userId) as { n: number };
+    .get(userId) as unknown as { n: number };
   return r.n;
 }
