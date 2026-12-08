@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Letterboxd from "@/components/Letterboxd";
+import SecuriteCompte from "@/components/SecuriteCompte";
 import { api } from "@/lib/client";
 import { PLATEFORMES } from "@/lib/platforms";
 import { FORMATS, RYTHMES, SOUS_GENRES } from "@/lib/prefs";
@@ -136,6 +137,8 @@ export default function Profil() {
         <summary>6. Notes libres (facultatif) : tout ce qui ne rentre pas dans les cases</summary>
         <textarea style={{ minHeight: 220, marginTop: 10 }} value={p.texte} onChange={(e) => setP({ ...p, texte: e.target.value })} />
       </details>
+
+      <SecuriteCompte />
 
       <div className="actions">
         <button onClick={save}>{saved ? "Enregistré ✓" : "Enregistrer mon profil"}</button>

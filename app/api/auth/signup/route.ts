@@ -3,6 +3,7 @@ import { hashPassword, startSession, validInviteCode } from "@/lib/auth";
 import { createUser, findUser } from "@/lib/db";
 import { importSeed } from "@/lib/seedData";
 import { linkJournal } from "@/lib/tmdbLink";
+import { genererCode } from "@/lib/recup";
 
 export const runtime = "nodejs";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request) {
     // Rattachement TMDB en arrière-plan : il est aussi refait avant chaque demande.
     linkJournal(id).catch((err) => console.warn("Rattachement TMDB après import :", err));
   }
+  const code = genererCode(id); // code de récupération, montré une seule fois
   await startSession(id);
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, code });
 }

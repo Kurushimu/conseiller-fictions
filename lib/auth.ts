@@ -1,6 +1,6 @@
 import "server-only";
 // Comptes simples pour une poignée de testeurs : pseudo + mot de passe,
-// session dans un cookie signé. Pas d'e-mail, pas de mot de passe oublié.
+// session dans un cookie signé. Pas d'e-mail : mot de passe oublié via lib/recup.ts.
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getUsername } from "./db";
