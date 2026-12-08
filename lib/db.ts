@@ -54,6 +54,18 @@ export function getDb(): DatabaseSync {
       envie TEXT NOT NULL,
       resultat TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS duels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      axe TEXT NOT NULL DEFAULT '',
+      a TEXT NOT NULL,
+      b TEXT NOT NULL,
+      choix TEXT,
+      vu_a INTEGER,
+      vu_b INTEGER,
+      repondu_at TEXT
+    );
   `);
   // Colonnes ajoutées après coup : rattachement TMDB du journal (saga + « déjà cherché »).
   const cols = (db.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name);

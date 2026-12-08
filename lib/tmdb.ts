@@ -44,6 +44,8 @@ export interface TmdbMatch {
   id: number;
   media: "movie" | "tv";
   poster: string | null;
+  titre?: string;
+  annee?: number | null;
 }
 
 /** Cherche l'œuvre par titre VO puis VF, en privilégiant la bonne année. */
@@ -58,7 +60,13 @@ export async function findTitle(media: "movie" | "tv", titres: string[], annee: 
       });
       const best = data?.results?.[0];
       if (best) {
-        return { id: best.id, media, poster: best.poster_path ? `${IMG}/w342${best.poster_path}` : null };
+        return {
+          id: best.id,
+          media,
+          poster: best.poster_path ? `${IMG}/w342${best.poster_path}` : null,
+          titre: best.title ?? best.name,
+          annee: Number((best.release_date ?? best.first_air_date ?? "").slice(0, 4)) || null,
+        };
       }
     }
   }

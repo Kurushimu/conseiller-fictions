@@ -98,7 +98,7 @@ const TARIFS: Record<string, { input: number; output: number; cache_read: number
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cache_read: 0.01 },
 };
 
-function coutAppel(modele: string, u: Anthropic.Beta.BetaUsage): number | null {
+export function coutAppel(modele: string, u: Anthropic.Beta.BetaUsage): number | null {
   const t = TARIFS[modele];
   if (!t) return null;
   const write = u.cache_creation_input_tokens ?? 0;

@@ -76,6 +76,11 @@ export default function Profil() {
           onChange={(e) => setPrefs({ references: e.target.value })}
           placeholder="Ex. : Le Seigneur des Anneaux, The Expanse ; j'aime les personnages qui construisent quelque chose"
         />
+        <div className="actions">
+          <a href="/duels" className="chip on">
+            ⚔️ Pas d&apos;idée ? Joue à « Tu préfères… ? » (50 duels d&apos;affiches)
+          </a>
+        </div>
       </div>
 
       <div className="card">
