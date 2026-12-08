@@ -2,7 +2,40 @@
   "profile": {
     "texte": "Base : majoritairement fantasy et science-fiction, avec des variations très spécifiques.\n\nCe que j'aime :\n- Ciné, mon classement : 1. Le Seigneur des Anneaux, 2. Hunger Games (L'Embrasement préféré), 3. Avatar, 4. Dune, puis John Wick, Jurassic Park, The Dark Knight, Le Hobbit, Avengers, Narnia, Harry Potter.\n- Comics / manga / manhwa : Invincible, The Walking Dead (lu d'une traite), Fire Power, Berserk, Kingdom, Solo Leveling, Omniscient Reader's Viewpoint, The Beginning After the End.\n- Personnages marquants : Tony Stark, Holden et Naomi (The Expanse), Naruto, Lelouch (Code Geass), Mark Grayson (Invincible). Le fil rouge : les personnages qui CONSTRUISENT quelque chose (un projet, un empire, une équipe, une technologie).\n- Humour : sketchs de stand-up français (Paul Mirabel, Roman Doduik).\n\nCe qui ne marche pas sur moi : Divergente, Le Labyrinthe, Twilight (dystopie ou romance ado trop formatée).\n\nPoints d'attention :\n- J'ai du mal à me remettre à lire : pour les livres, privilégier ceux qui accrochent vite.\n- Je préfère souvent découvrir que revoir.\n- Rythme : je préfère le binge ou le demi-binge (~3 épisodes par semaine). Je décroche des séries suivies en hebdo dès que je rate un épisode : privilégier les séries complètes.\n- Pas d'animé japonais en série pour l'instant (préférence film, série live ou animation non japonaise).",
     "plateformes": [],
-    "langue": "indifférent"
+    "langue": "indifférent",
+    "prefs": {
+      "aimes": [
+        "Fantasy épique",
+        "Dark fantasy",
+        "Magie codifiée",
+        "Progression fantasy",
+        "Space opera",
+        "Space opera politique",
+        "Hard SF",
+        "Post-apo et survie",
+        "Super-héros",
+        "Action chorégraphiée",
+        "Kaiju et monstres",
+        "Épopée historique"
+      ],
+      "evites": [
+        "Dystopie ado",
+        "Romance ado"
+      ],
+      "references": "Films : Le Seigneur des Anneaux, Hunger Games (L'Embrasement), Avatar, Dune, John Wick, Jurassic Park, The Dark Knight. Lectures : La Roue du Temps, The Expanse, Fils des Brumes, Invincible, The Walking Dead, Berserk, Kingdom, Solo Leveling, Omniscient Reader's Viewpoint. Personnages : Tony Stark, Holden et Naomi, Naruto, Lelouch, Mark Grayson : des personnages qui construisent quelque chose (un projet, un empire, une équipe, une technologie).",
+      "formats": [
+        "Film",
+        "Série live",
+        "Série animée (hors Japon)",
+        "Film d'animation",
+        "Roman",
+        "Comics",
+        "Manga",
+        "Manhwa / webtoon"
+      ],
+      "rythme": "Binge (toute la série d'un coup)",
+      "refus": "Pas d'animé japonais en série pour l'instant. Pas de séries en cours de diffusion hebdo (il décroche dès qu'il rate un épisode) : privilégier les séries complètes. Pas de dystopie ou romance ado formatée (Divergente, Le Labyrinthe, Twilight)."
+    }
   },
   "journal": [
     ["film","Le Seigneur des Anneaux (films)","Live action","Vu",null,null,"Saga préférée (n°1)",null,false,null,null],

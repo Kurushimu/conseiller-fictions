@@ -1,12 +1,13 @@
 // Rattache les films et séries du journal à leur fiche TMDB (identifiant + saga),
 // pour que les garde-fous comparent des identifiants et pas seulement des titres.
 // Chaque entrée n'est cherchée qu'une fois (puis à nouveau si son titre change).
-import { journalToLink, setJournalTmdb } from "./db";
+import { dedupeJournal, journalToLink, setJournalTmdb } from "./db";
 import { closeTitle } from "./guardrails";
 import { findJournalTitle, movieCollection, tmdbConfigured } from "./tmdb";
 
-export async function linkJournal(userId: number): Promise<{ relies: number; introuvables: string[] }> {
-  if (!tmdbConfigured()) return { relies: 0, introuvables: [] };
+export async function linkJournal(userId: number): Promise<{ relies: number; introuvables: string[]; fusions: string[] }> {
+  // Sans TMDB, on fusionne quand même les doublons de titre.
+  if (!tmdbConfigured()) return { relies: 0, introuvables: [], fusions: dedupeJournal(userId) };
   let relies = 0;
   const introuvables: string[] = [];
   for (const e of journalToLink(userId)) {
@@ -28,5 +29,6 @@ export async function linkJournal(userId: number): Promise<{ relies: number; int
       console.warn(`TMDB : rattachement impossible pour « ${e.titre} »`, err);
     }
   }
-  return { relies, introuvables };
+  // Une fois les identifiants connus, deux entrées pour la même fiche TMDB sont fusionnées.
+  return { relies, introuvables, fusions: dedupeJournal(userId) };
 }

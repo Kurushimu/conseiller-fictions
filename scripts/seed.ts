@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { findUser, getDb } from "../lib/db";
+import { cleanPrefs } from "../lib/prefs";
 import { linkJournal } from "../lib/tmdbLink";
 import type { Profile } from "../lib/types";
 
@@ -16,11 +17,12 @@ function importSeed(userId: number, file = path.join(process.cwd(), "data", "see
   d.exec("BEGIN");
   try {
     d.prepare("DELETE FROM journal WHERE user_id = ?").run(userId);
-    d.prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue) VALUES (?, ?, ?, ?)").run(
+    d.prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue, prefs) VALUES (?, ?, ?, ?, ?)").run(
       userId,
       data.profile.texte,
       JSON.stringify(data.profile.plateformes),
       data.profile.langue,
+      JSON.stringify(cleanPrefs(data.profile.prefs)),
     );
     const ins = d.prepare(
       `INSERT INTO journal (user_id, categorie, titre, type, statut, progression, note, plu, deplu, possede, support, possede_detail)
@@ -50,7 +52,8 @@ console.log(`Journal de départ importé dans le compte « ${user.username} ».`
 
 // Rattache films et séries à TMDB (si la clé est dans .env.local).
 if (fs.existsSync(".env.local")) process.loadEnvFile(".env.local");
-linkJournal(user.id).then(({ relies, introuvables }) => {
+linkJournal(user.id).then(({ relies, introuvables, fusions }) => {
+  if (fusions.length) console.log(`Doublons fusionnés :\n- ${fusions.join("\n- ")}`);
   if (!relies && !introuvables.length) return console.log("TMDB non configuré : rattachement fait plus tard par l'appli.");
   console.log(`TMDB : ${relies} œuvre(s) rattachée(s).`);
   if (introuvables.length) console.log(`Pas trouvées sur TMDB (à corriger dans le journal) : ${introuvables.join(" ; ")}`);

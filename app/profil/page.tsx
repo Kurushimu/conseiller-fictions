@@ -3,20 +3,32 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { PLATEFORMES } from "@/lib/platforms";
-import type { Profile } from "@/lib/types";
+import { FORMATS, RYTHMES, SOUS_GENRES } from "@/lib/prefs";
+import type { Prefs, Profile } from "@/lib/types";
+
+type P = Profile & { username: string };
 
 export default function Profil() {
-  const [p, setP] = useState<(Profile & { username: string }) | null>(null);
+  const [p, setP] = useState<P | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    api<Profile & { username: string }>("/api/profile").then(setP, () => {});
+    api<P>("/api/profile").then(setP, () => {});
   }, []);
 
   if (!p) return <p className="muted">Chargement…</p>;
 
-  const toggle = (nom: string) =>
-    setP({ ...p, plateformes: p.plateformes.includes(nom) ? p.plateformes.filter((x) => x !== nom) : [...p.plateformes, nom] });
+  const setPrefs = (patch: Partial<Prefs>) => setP({ ...p, prefs: { ...p.prefs, ...patch } });
+  const bascule = (list: string[], x: string) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
+
+  // Un sous-genre passe par trois états : neutre → aimé → à éviter → neutre.
+  const cycleGenre = (g: string) => {
+    const { aimes, evites } = p.prefs;
+    if (aimes.includes(g)) setPrefs({ aimes: aimes.filter((x) => x !== g), evites: [...evites, g] });
+    else if (evites.includes(g)) setPrefs({ evites: evites.filter((x) => x !== g) });
+    else setPrefs({ aimes: [...aimes, g] });
+  };
+  const etatGenre = (g: string) => (p.prefs.aimes.includes(g) ? "on" : p.prefs.evites.includes(g) ? "off" : "");
 
   async function save() {
     await api("/api/profile", { method: "PUT", body: JSON.stringify(p) });
@@ -31,27 +43,97 @@ export default function Profil() {
 
   return (
     <>
-      <h1>Mon profil de goûts</h1>
-      <p className="sub">Connecté en tant que {p.username}. Plus c&apos;est précis, meilleures sont les recos.</p>
-      <label>Mes goûts, en quelques lignes</label>
-      <textarea style={{ minHeight: 260 }} value={p.texte} onChange={(e) => setP({ ...p, texte: e.target.value })} />
-      <label>Mes plateformes</label>
-      <div className="chips">
-        {PLATEFORMES.map((x) => (
-          <button key={x.nom} className={`chip ${p.plateformes.includes(x.nom) ? "on" : ""}`} onClick={() => toggle(x.nom)}>
-            {x.nom}
-          </button>
+      <h1>Configurer mon profil de goûts</h1>
+      <p className="sub">
+        Connecté en tant que {p.username}. Le conseiller s&apos;en sert à chaque demande ; tu peux le modifier quand tu veux.
+      </p>
+
+      <div className="card">
+        <h2>1. Les sous-genres</h2>
+        <p className="muted">Touche une fois pour « j&apos;aime » (jaune), deux fois pour « à éviter » (rouge), trois fois pour revenir à neutre.</p>
+        {SOUS_GENRES.map((s) => (
+          <div key={s.groupe}>
+            <label>{s.groupe}</label>
+            <div className="chips">
+              {s.items.map((g) => (
+                <button key={g} className={`chip ${etatGenre(g)}`} onClick={() => cycleGenre(g)}>
+                  {etatGenre(g) === "off" ? "✕ " : ""}
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
-      <label>Langue</label>
-      <select value={p.langue} onChange={(e) => setP({ ...p, langue: e.target.value })}>
-        <option>indifférent</option>
-        <option>VF</option>
-        <option>VOSTFR</option>
-      </select>
+
+      <div className="card">
+        <h2>2. Tes œuvres de référence</h2>
+        <p className="muted">Films, séries, livres ou personnages qui t&apos;ont marqué, et pourquoi en quelques mots.</p>
+        <textarea
+          style={{ minHeight: 110 }}
+          value={p.prefs.references}
+          onChange={(e) => setPrefs({ references: e.target.value })}
+          placeholder="Ex. : Le Seigneur des Anneaux, The Expanse ; j'aime les personnages qui construisent quelque chose"
+        />
+      </div>
+
+      <div className="card">
+        <h2>3. Les formats</h2>
+        <label>Ce que tu regardes ou lis volontiers</label>
+        <div className="chips">
+          {FORMATS.map((f) => (
+            <button key={f} className={`chip ${p.prefs.formats.includes(f) ? "on" : ""}`} onClick={() => setPrefs({ formats: bascule(p.prefs.formats, f) })}>
+              {f}
+            </button>
+          ))}
+        </div>
+        <label>Ton rythme pour les séries</label>
+        <select value={p.prefs.rythme} onChange={(e) => setPrefs({ rythme: e.target.value })}>
+          {RYTHMES.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="card">
+        <h2>4. Ce que tu refuses</h2>
+        <p className="muted">Ce que le conseiller ne doit jamais te proposer.</p>
+        <textarea
+          style={{ minHeight: 80 }}
+          value={p.prefs.refus}
+          onChange={(e) => setPrefs({ refus: e.target.value })}
+          placeholder="Ex. : pas d'animé japonais en série, pas d'horreur, pas de séries annulées sans fin"
+        />
+      </div>
+
+      <div className="card">
+        <h2>5. Où et comment tu regardes</h2>
+        <label>Tes plateformes</label>
+        <div className="chips">
+          {PLATEFORMES.map((x) => (
+            <button key={x.nom} className={`chip ${p.plateformes.includes(x.nom) ? "on" : ""}`} onClick={() => setP({ ...p, plateformes: bascule(p.plateformes, x.nom) })}>
+              {x.nom}
+            </button>
+          ))}
+        </div>
+        <label>Langue</label>
+        <select value={p.langue} onChange={(e) => setP({ ...p, langue: e.target.value })}>
+          <option>indifférent</option>
+          <option>VF</option>
+          <option>VOSTFR</option>
+        </select>
+      </div>
+
+      <details className="card">
+        <summary>6. Notes libres (facultatif) : tout ce qui ne rentre pas dans les cases</summary>
+        <textarea style={{ minHeight: 220, marginTop: 10 }} value={p.texte} onChange={(e) => setP({ ...p, texte: e.target.value })} />
+      </details>
+
       <div className="actions">
-        <button onClick={save}>{saved ? "Enregistré ✓" : "Enregistrer"}</button>
-        <button className="ghost" onClick={logout}>Se déconnecter</button>
+        <button onClick={save}>{saved ? "Enregistré ✓" : "Enregistrer mon profil"}</button>
+        <button className="ghost" onClick={logout}>
+          Se déconnecter
+        </button>
       </div>
     </>
   );

@@ -35,6 +35,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 14px; }
 .chip { background: var(--card); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: .85rem; font-weight: 500; }
 .chip.on { border-color: var(--accent); color: var(--accent); }
+.chip.off { border-color: var(--danger); color: var(--danger); text-decoration: line-through; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 14px 0; }
 .reco { display: grid; grid-template-columns: 92px 1fr; gap: 12px; }
 .reco img.poster { width: 92px; border-radius: 10px; }

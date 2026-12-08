@@ -32,10 +32,23 @@ export interface JournalEntry {
 
 export type JournalInput = Omit<JournalEntry, "id" | "tmdb_collection" | "tmdb_checked">;
 
+/** Profil de goûts guidé (écran « Configurer mon profil de goûts »). */
+export interface Prefs {
+  aimes: string[]; // sous-genres aimés
+  evites: string[]; // sous-genres à éviter
+  references: string; // œuvres de référence, personnages marquants
+  formats: string[]; // formats préférés
+  rythme: string; // binge, demi-binge, hebdo, indifférent
+  refus: string; // ce qu'il refuse (ex. : pas d'animé japonais en série)
+}
+
+export const PREFS_VIDES: Prefs = { aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "" };
+
 export interface Profile {
   texte: string;
   plateformes: string[];
   langue: string;
+  prefs: Prefs;
 }
 
 export interface Provider {

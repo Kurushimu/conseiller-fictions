@@ -49,7 +49,19 @@ const SECTIONS: { cat: JournalEntry["categorie"]; titre: string }[] = [
 
 // Bloc 2 : profil + journal. Change seulement quand l'utilisateur modifie ses données.
 export function renderUserContext(profile: Profile, journal: JournalEntry[]): string {
-  const out = ["# Son profil de goûts", profile.texte.trim(), ""];
+  const p = profile.prefs;
+  const out = ["# Son profil de goûts"];
+  // Partie guidée : ce qu'il a coché lui-même, à respecter strictement.
+  const guide = [
+    p.aimes.length && `- Sous-genres aimés : ${p.aimes.join(", ")}`,
+    p.evites.length && `- Sous-genres à éviter : ${p.evites.join(", ")}`,
+    p.formats.length && `- Formats préférés : ${p.formats.join(", ")}`,
+    p.rythme && p.rythme !== "indifférent" && `- Rythme pour les séries : ${p.rythme}`,
+    p.references.trim() && `- Œuvres et personnages de référence : ${p.references.trim()}`,
+    p.refus.trim() && `- Ce qu'il refuse (à ne jamais proposer) : ${p.refus.trim()}`,
+  ].filter(Boolean) as string[];
+  if (guide.length) out.push("## Ce qu'il a configuré", ...guide, "");
+  if (profile.texte.trim()) out.push("## Ses notes libres", profile.texte.trim(), "");
   out.push(
     `Plateformes auxquelles il a accès : ${profile.plateformes.length ? profile.plateformes.join(", ") : "non précisé"}. Langue : ${profile.langue}.`,
     "",

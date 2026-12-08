@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { isMine } from "@/lib/platforms";
-import type { Provider, Recommendation, RecommendResult } from "@/lib/types";
+import { prefsRemplies } from "@/lib/prefs";
+import type { Profile, Provider, Recommendation, RecommendResult } from "@/lib/types";
 import { SLOT_LABEL } from "@/lib/ui";
 
 const RACCOURCIS = [
@@ -137,9 +138,16 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RecommendResult | null>(null);
   const [mine, setMine] = useState<string[]>([]);
+  const [aConfigurer, setAConfigurer] = useState(false);
 
   useEffect(() => {
-    api<{ plateformes: string[] }>("/api/profile").then((p) => setMine(p.plateformes ?? []), () => {});
+    api<Profile>("/api/profile").then(
+      (p) => {
+        setMine(p.plateformes ?? []);
+        setAConfigurer(!prefsRemplies(p.prefs));
+      },
+      () => {},
+    );
   }, []);
 
   function toggle(chip: string) {
@@ -163,6 +171,11 @@ export default function Home() {
     <>
       <h1>Qu&apos;est-ce qui te ferait envie ?</h1>
       <p className="sub">Temps dispo, énergie, ambiance, format… ou un « comme X mais avec Y, sans Z ».</p>
+      {aConfigurer && (
+        <div className="card">
+          ✨ Pour des recos qui te ressemblent, commence par <a href="/profil">configurer ton profil de goûts</a> (2 minutes).
+        </div>
+      )}
       <textarea
         value={envie}
         onChange={(e) => setEnvie(e.target.value)}

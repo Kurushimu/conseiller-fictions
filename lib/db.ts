@@ -2,7 +2,9 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import type { JournalEntry, JournalInput, Profile } from "./types";
+import { normalize } from "./guardrails";
+import { cleanPrefs } from "./prefs";
+import { PREFS_VIDES, type JournalEntry, type JournalInput, type Profile } from "./types";
 
 const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "data", "conseiller.db");
 
@@ -57,6 +59,9 @@ export function getDb(): DatabaseSync {
   const cols = (db.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name);
   if (!cols.includes("tmdb_collection")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_collection INTEGER");
   if (!cols.includes("tmdb_checked")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_checked INTEGER NOT NULL DEFAULT 0");
+  // Profil de goûts guidé (JSON), ajouté après coup.
+  const colsProfil = (db.prepare("PRAGMA table_info(profile)").all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!colsProfil.includes("prefs")) db.exec("ALTER TABLE profile ADD COLUMN prefs TEXT");
   db.exec("PRAGMA foreign_keys = ON");
   return db;
 }
@@ -137,6 +142,66 @@ export function updateJournal(userId: number, id: number, e: JournalInput) {
   if (relier) d.prepare("UPDATE journal SET tmdb_collection = NULL, tmdb_checked = 0 WHERE id = ?").run(id);
 }
 
+// Du statut le plus « avancé » au moins avancé : c'est lui qu'on garde en cas de doublon.
+const RANG_STATUT: Record<string, number> = { Vu: 6, Lu: 6, Abandonné: 5, "En cours": 4, "À reprendre": 3, "À voir / lire": 1 };
+
+/** Même œuvre : même fiche TMDB, sinon même titre (normalisé) dans la même catégorie. */
+function cleDoublon(e: JournalEntry): string {
+  if (e.tmdb_id && e.tmdb_media) return `${e.tmdb_media}:${e.tmdb_id}`;
+  return `${e.categorie}:${normalize(e.titre)}`;
+}
+
+/**
+ * Fusionne les doublons du journal sans rien perdre : on garde l'entrée au statut le plus avancé
+ * (la plus ancienne à égalité) et on y complète ce qui manque (avis, note la plus haute, possession…).
+ * Renvoie une ligne lisible par fusion faite.
+ */
+export function dedupeJournal(userId: number): string[] {
+  const groupes = new Map<string, JournalEntry[]>();
+  for (const e of listJournal(userId)) {
+    const k = cleDoublon(e);
+    groupes.set(k, [...(groupes.get(k) ?? []), e]);
+  }
+  const fusions: string[] = [];
+  const d = getDb();
+  for (const g of groupes.values()) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => (RANG_STATUT[b.statut] ?? 0) - (RANG_STATUT[a.statut] ?? 0) || a.id - b.id);
+    const [garde, ...autres] = g;
+    const m: JournalEntry = { ...garde };
+    const joindre = (x: string | null, y: string | null) =>
+      [x, y].filter((v): v is string => Boolean(v?.trim())).filter((v, i, arr) => arr.indexOf(v) === i).join(" ; ") || null;
+    for (const o of autres) {
+      m.type ??= o.type;
+      m.progression ??= o.progression;
+      m.note = m.note === null ? o.note : o.note === null ? m.note : Math.max(m.note, o.note);
+      m.plu = joindre(m.plu, o.plu);
+      m.deplu = joindre(m.deplu, o.deplu);
+      m.possede ||= o.possede;
+      m.support ??= o.support;
+      m.possede_detail ??= o.possede_detail;
+      m.tmdb_id ??= o.tmdb_id;
+      m.tmdb_media ??= o.tmdb_media;
+      m.tmdb_collection ??= o.tmdb_collection;
+    }
+    d.exec("BEGIN");
+    try {
+      d.prepare(`UPDATE journal SET ${COLS.map((c) => `${c} = ?`).join(", ")}, tmdb_collection = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        ...values(m),
+        m.tmdb_collection ?? null,
+        garde.id,
+      );
+      for (const o of autres) d.prepare("DELETE FROM journal WHERE id = ? AND user_id = ?").run(o.id, userId);
+      d.exec("COMMIT");
+    } catch (err) {
+      d.exec("ROLLBACK");
+      throw err;
+    }
+    fusions.push(`${garde.titre} (${garde.statut}) ← ${autres.map((o) => `${o.titre} (${o.statut})`).join(", ")}`);
+  }
+  return fusions;
+}
+
 /** Entrées films et séries pas encore rattachées à TMDB. */
 export function journalToLink(userId: number): JournalEntry[] {
   return listJournal(userId).filter((e) => e.categorie !== "livre" && !e.tmdb_checked);
@@ -171,17 +236,23 @@ export function deleteJournal(userId: number, id: number) {
 // ---------- Profil ----------
 
 export function getProfile(userId: number): Profile {
-  const r = getDb().prepare("SELECT texte, plateformes, langue FROM profile WHERE user_id = ?").get(userId) as
-    | { texte: string; plateformes: string; langue: string }
+  const r = getDb().prepare("SELECT texte, plateformes, langue, prefs FROM profile WHERE user_id = ?").get(userId) as
+    | { texte: string; plateformes: string; langue: string; prefs: string | null }
     | undefined;
-  if (!r) return { texte: PROFIL_VIDE, plateformes: [], langue: "indifférent" };
-  return { texte: r.texte, plateformes: JSON.parse(r.plateformes), langue: r.langue };
+  if (!r) return { texte: PROFIL_VIDE, plateformes: [], langue: "indifférent", prefs: { ...PREFS_VIDES } };
+  let prefs: unknown = null;
+  try {
+    prefs = r.prefs ? JSON.parse(r.prefs) : null;
+  } catch {
+    // préférences illisibles : on repart de zéro
+  }
+  return { texte: r.texte, plateformes: JSON.parse(r.plateformes), langue: r.langue, prefs: cleanPrefs(prefs) };
 }
 
 export function saveProfile(userId: number, p: Profile) {
   getDb()
-    .prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue) VALUES (?, ?, ?, ?)")
-    .run(userId, p.texte, JSON.stringify(p.plateformes), p.langue);
+    .prepare("INSERT OR REPLACE INTO profile (user_id, texte, plateformes, langue, prefs) VALUES (?, ?, ?, ?, ?)")
+    .run(userId, p.texte, JSON.stringify(p.plateformes), p.langue, JSON.stringify(cleanPrefs(p.prefs)));
 }
 
 // ---------- Historique et quota ----------
