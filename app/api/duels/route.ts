@@ -1,28 +1,29 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
-import { CHOIX_DUEL, etat, OBJECTIF, prochain, remplir, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
+import { CHOIX_DUEL, etat, MODES, PALIER, prochain, remplir, type Mode, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
 /** Renvoie la prochaine question (en attend une si la file est vide) et prépare la suite en arrière-plan. */
-async function suite(userId: number) {
-  if (!prochain(userId)) await remplir(userId);
-  remplir(userId).catch((e) => console.error("Affiner (arrière-plan) :", e));
-  return { ...etat(userId), prochain: prochain(userId) };
+async function suite(userId: number, mode: Mode) {
+  if (!prochain(userId, mode)) await remplir(userId, mode);
+  remplir(userId, mode).catch((e) => console.error("Affiner (arrière-plan) :", e));
+  return { ...etat(userId), prochain: prochain(userId, mode) };
 }
+const modeDe = (v: unknown): Mode => (MODES.includes(v as Mode) ? (v as Mode) : "melange");
 
 const sansCle = () =>
   process.env.ANTHROPIC_API_KEY ? null : NextResponse.json({ error: "Clé ANTHROPIC_API_KEY manquante (voir le README)." }, { status: 500 });
 
-export async function GET() {
+export async function GET(req: Request) {
   const { user, denied } = await requireUser();
   if (denied) return denied;
   const manque = sansCle();
   if (manque) return manque;
   try {
-    return NextResponse.json(await suite(user.id));
+    return NextResponse.json(await suite(user.id, modeDe(new URL(req.url).searchParams.get("mode"))));
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: "Impossible de préparer la suite, réessaie." }, { status: 502 });
@@ -35,11 +36,12 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const manque = sansCle();
   if (manque) return manque;
-  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown; mode?: unknown };
+  const mode = modeDe(b.mode);
   try {
     if (b.type === "synthese") {
       if (etat(user.id).repondus < 10) return NextResponse.json({ error: "Réponds à au moins 10 questions d'abord." }, { status: 400 });
-      return NextResponse.json({ ...(await suite(user.id)), resume: (await synthese(user.id)).resume });
+      return NextResponse.json({ ...(await suite(user.id, mode)), resume: (await synthese(user.id)).resume });
     }
     const avant = etat(user.id).repondus;
     if (b.type === "tri" && typeof b.id === "number" && REPONSES_TRI.includes(b.reponse as ReponseTri)) {
@@ -50,9 +52,10 @@ export async function POST(req: Request) {
     } else {
       return NextResponse.json({ error: "Réponse invalide." }, { status: 400 });
     }
-    // Pile à l'objectif : le profil est mis à jour automatiquement.
-    const resume = avant < OBJECTIF && etat(user.id).repondus >= OBJECTIF ? (await synthese(user.id)).resume : null;
-    return NextResponse.json({ ...(await suite(user.id)), resume });
+    // Chaque palier de 25 réponses franchi : le profil est mis à jour automatiquement.
+    const palierFranchi = Math.floor(etat(user.id).repondus / PALIER) > Math.floor(avant / PALIER);
+    const resume = palierFranchi ? (await synthese(user.id)).resume : null;
+    return NextResponse.json({ ...(await suite(user.id, mode)), resume });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: "Réponse enregistrée, mais la suite n'a pas pu être préparée. Réessaie." }, { status: 502 });

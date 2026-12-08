@@ -20,7 +20,7 @@ const REPONSES = ["vu_aime", "vu_aime", "vu_moyen", "vu_pas_aime", "reprendre", 
 
   let total = { cout_usd: 0, input: 0, output: 0 };
   const t0 = Date.now();
-  while (af.etat(uid).repondus < af.OBJECTIF) {
+  while (af.etat(uid).repondus < 50) {
     if (!af.prochain(uid)) {
       const u = await af.remplir(uid);
       total = { cout_usd: total.cout_usd + u.cout_usd, input: total.input + u.input, output: total.output + u.output };

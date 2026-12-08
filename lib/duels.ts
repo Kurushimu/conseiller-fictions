@@ -16,8 +16,8 @@ import { findTitle, posterOf, tmdbConfigured } from "./tmdb";
 import type { Categorie, JournalEntry } from "./types";
 
 export const MODELE_DUELS = "claude-haiku-5-5";
-export const OBJECTIF = 50;
-const LOT_TRI = 8;
+export const PALIER = 25; // le profil se met à jour toutes les 25 réponses
+const LOT_TRI = 10;
 const LOT_DUELS = 4;
 const DUEL_TOUS_LES = 4; // un duel toutes les 4 réponses, dès qu'il y a assez d'œuvres aimées
 
@@ -34,6 +34,8 @@ export interface Oeuvre {
 
 export type ReponseTri = "vu_aime" | "vu_moyen" | "vu_pas_aime" | "reprendre" | "drop_decroche" | "drop_pas_aime" | "tente" | "bof";
 export const REPONSES_TRI: ReponseTri[] = ["vu_aime", "vu_moyen", "vu_pas_aime", "reprendre", "drop_decroche", "drop_pas_aime", "tente", "bof"];
+export type Mode = "tri" | "duels" | "melange";
+export const MODES: Mode[] = ["tri", "duels", "melange"];
 export type ChoixDuel = "a" | "b" | "deux";
 export const CHOIX_DUEL: ChoixDuel[] = ["a", "b", "deux"];
 
@@ -93,22 +95,27 @@ export function etat(userId: number) {
   const d = duels(userId);
   const triFaits = t.filter((x) => x.reponse).length;
   const duelsFaits = d.filter((x) => x.choix && x.choix !== "passe").length;
-  return { repondus: triFaits + duelsFaits, objectif: OBJECTIF, tri: triFaits, duels: duelsFaits };
+  const repondus = triFaits + duelsFaits;
+  // Pas de fin : un palier de 25 réponses après l'autre.
+  const prochainPalier = (Math.floor(repondus / PALIER) + 1) * PALIER;
+  return { repondus, palier: PALIER, prochainPalier, tri: triFaits, duels: duelsFaits, duelsPossibles: aimees(listJournal(userId)).length >= 4 };
 }
 
 const voeuvre = (s: string) => JSON.parse(s) as Oeuvre;
 
-/** La prochaine question : un duel toutes les 4 réponses s'il y en a un de prêt, sinon une affiche à trier. */
-export function prochain(userId: number): Prochain {
+/** La prochaine question selon le mode (en mélange : un duel toutes les 4 réponses s'il y en a un de prêt). */
+export function prochain(userId: number, mode: Mode = "melange"): Prochain {
   const { repondus } = etat(userId);
   const triEnAttente = tris(userId).find((x) => !x.reponse);
   const duelEnAttente = duels(userId).find((x) => !x.choix);
   const tourDuel = repondus % DUEL_TOUS_LES === DUEL_TOUS_LES - 1;
-  if (duelEnAttente && (tourDuel || !triEnAttente)) {
-    return { type: "duel", id: duelEnAttente.id, axe: duelEnAttente.axe, a: voeuvre(duelEnAttente.a), b: voeuvre(duelEnAttente.b) };
-  }
-  if (triEnAttente) return { type: "tri", id: triEnAttente.id, axe: triEnAttente.axe, oeuvre: voeuvre(triEnAttente.oeuvre) };
-  return null;
+  const tri: Prochain = triEnAttente ? { type: "tri", id: triEnAttente.id, axe: triEnAttente.axe, oeuvre: voeuvre(triEnAttente.oeuvre) } : null;
+  const duel: Prochain = duelEnAttente
+    ? { type: "duel", id: duelEnAttente.id, axe: duelEnAttente.axe, a: voeuvre(duelEnAttente.a), b: voeuvre(duelEnAttente.b) }
+    : null;
+  if (mode === "tri") return tri;
+  if (mode === "duels") return duel;
+  return duel && (tourDuel || !tri) ? duel : tri;
 }
 
 // ---------- Haiku ----------
@@ -278,16 +285,18 @@ async function genererDuels(userId: number): Promise<Usage> {
 const enCours = new Map<number, Promise<Usage>>();
 
 /** Garde quelques affiches et un duel d'avance (génération en arrière-plan, une à la fois). */
-export function remplir(userId: number): Promise<Usage> {
+export function remplir(userId: number, mode: Mode = "melange"): Promise<Usage> {
   const deja = enCours.get(userId);
   if (deja) return deja;
   const p = (async () => {
     let u = ZERO;
-    if (tris(userId).filter((x) => !x.reponse).length < 3) {
-      u = ajoute(u, await genererTri(userId));
-      if (tris(userId).filter((x) => !x.reponse).length === 0) u = ajoute(u, await genererTri(userId));
+    // Tri : jusqu'à 3 lots si Haiku repropose des œuvres déjà connues (elles sont écartées).
+    if (mode !== "duels") {
+      for (let i = 0; i < 3 && tris(userId).filter((x) => !x.reponse).length < 3; i++) u = ajoute(u, await genererTri(userId));
     }
-    if (!duels(userId).some((x) => !x.choix) && aimees(listJournal(userId)).length >= 4) u = ajoute(u, await genererDuels(userId));
+    if (mode !== "tri" && !duels(userId).some((x) => !x.choix) && aimees(listJournal(userId)).length >= 4) {
+      for (let i = 0; i < 2 && !duels(userId).some((x) => !x.choix); i++) u = ajoute(u, await genererDuels(userId));
+    }
     return u;
   })().finally(() => enCours.delete(userId));
   enCours.set(userId, p);

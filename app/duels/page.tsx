@@ -17,15 +17,17 @@ type Prochain =
   | null;
 interface Etat {
   repondus: number;
-  objectif: number;
+  palier: number;
+  prochainPalier: number;
+  duelsPossibles: boolean;
   tri: number;
   duels: number;
   prochain: Prochain;
   resume?: string | null;
 }
 
-async function appel(init?: RequestInit): Promise<Etat> {
-  const res = await fetch("/api/duels", { ...init, headers: { "content-type": "application/json" } });
+async function appel(mode: string, init?: RequestInit): Promise<Etat> {
+  const res = await fetch(`/api/duels?mode=${mode}`, { ...init, headers: { "content-type": "application/json" } });
   if (res.status === 401) window.location.href = "/login";
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? "Erreur");
@@ -149,17 +151,25 @@ function Duel({ p, occupe, onRepondre }: { p: Extract<Prochain, { type: "duel" }
   );
 }
 
+type Mode = "tri" | "duels" | "melange";
+const MODES: { mode: Mode; label: string }[] = [
+  { mode: "tri", label: "⚡ Tri rapide" },
+  { mode: "duels", label: "⚔️ Duels" },
+  { mode: "melange", label: "🔀 Mélange" },
+];
+
 export default function Affiner() {
   const [etat, setEtat] = useState<Etat | null>(null);
   const [occupe, setOccupe] = useState(true);
   const [erreur, setErreur] = useState("");
   const [resume, setResume] = useState("");
+  const [mode, setMode] = useState<Mode | null>(null);
 
-  const charger = useCallback(async (init?: RequestInit) => {
+  const charger = useCallback(async (m: Mode, init?: RequestInit) => {
     setOccupe(true);
     setErreur("");
     try {
-      const e = await appel(init);
+      const e = await appel(m, init);
       setEtat(e);
       if (e.resume) setResume(e.resume);
     } catch (e) {
@@ -170,38 +180,58 @@ export default function Affiner() {
   }, []);
 
   useEffect(() => {
-    charger();
+    const m = (localStorage.getItem("affiner-mode") as Mode | null) ?? "tri";
+    setMode(m);
+    charger(m);
   }, [charger]);
+
+  const choisirMode = (m: Mode) => {
+    setMode(m);
+    localStorage.setItem("affiner-mode", m);
+    setEtat((e) => (e ? { ...e, prochain: null } : e));
+    charger(m);
+  };
 
   const p = etat?.prochain ?? null;
   const repondre = (valeur: string) =>
     p &&
-    charger({
+    mode &&
+    charger(mode, {
       method: "POST",
-      body: JSON.stringify(p.type === "tri" ? { type: "tri", id: p.id, reponse: valeur } : { type: "duel", id: p.id, choix: valeur }),
+      body: JSON.stringify(p.type === "tri" ? { type: "tri", id: p.id, reponse: valeur, mode } : { type: "duel", id: p.id, choix: valeur, mode }),
     });
   const n = etat?.repondus ?? 0;
-  const obj = etat?.objectif ?? 50;
+  const palier = etat?.palier ?? 25;
+  const cible = etat?.prochainPalier ?? palier;
+  const fait = n - (cible - palier);
 
   return (
     <>
       <h1>Affiner mes goûts</h1>
       <p className="sub">
-        Une affiche à la fois : dis si tu l&apos;as vue et ce que tu en as pensé. De temps en temps, un duel entre deux œuvres que tu as
-        aimées. Tout va dans ton journal ; tu peux t&apos;arrêter quand tu veux.
+        Tri rapide : une affiche à la fois, aussi longtemps que tu veux. Duels : entre deux œuvres que tu as aimées. Tout va dans ton
+        journal, et ton profil se met à jour toutes les {palier} réponses.
       </p>
+
+      <div className="chips">
+        {MODES.map((x) => (
+          <button key={x.mode} className={`chip ${mode === x.mode ? "on" : ""}`} onClick={() => choisirMode(x.mode)} disabled={occupe && mode === x.mode}>
+            {x.label}
+          </button>
+        ))}
+      </div>
 
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: ".85rem" }}>
           <span>
-            {Math.min(n, obj)} / {obj} réponses
+            {n} réponse{n > 1 ? "s" : ""} · profil mis à jour à {cible}
           </span>
           <span className="muted">
             {etat?.tri ?? 0} triées · {etat?.duels ?? 0} duels
           </span>
         </div>
         <div style={{ height: 6, borderRadius: 3, background: "var(--line)", marginTop: 6, overflow: "hidden" }}>
-          <div style={{ width: `${Math.min(100, (n / obj) * 100)}%`, height: "100%", background: "var(--accent)" }} />
+          <div style={{ width: `${(fait / palier) * 100}%`, height: "100%", background: "var(--accent)" }} />
         </div>
       </div>
 
@@ -211,7 +241,7 @@ export default function Affiner() {
           <p>{resume}</p>
           <p className="muted">
             Tes œuvres préférées, classées, sont dans « Tes œuvres de référence » et les sous-genres sont cochés dans{" "}
-            <a href="/profil">ton profil</a>.
+            <a href="/profil">ton profil</a>. Tu peux continuer : prochaine mise à jour à {cible} réponses.
           </p>
         </div>
       )}
@@ -222,12 +252,20 @@ export default function Affiner() {
 
       {p?.type === "tri" && <Tri key={p.id} p={p} occupe={occupe} onRepondre={repondre} />}
       {p?.type === "duel" && <Duel key={`d${p.id}`} p={p} occupe={occupe} onRepondre={repondre} />}
-      {!p && occupe && <p className="muted">Je prépare tes affiches (une vingtaine de secondes la première fois)…</p>}
+      {!p && occupe && <p className="muted">Je prépare la suite (une vingtaine de secondes la première fois)…</p>}
+      {!p && !occupe && mode === "duels" && !etat?.duelsPossibles && (
+        <div className="card">Il faut au moins 4 œuvres vues et aimées pour les duels : fais un peu de tri rapide d&apos;abord.</div>
+      )}
+      {!p && !occupe && etat && !(mode === "duels" && !etat.duelsPossibles) && (
+        <div className="actions">
+          <button onClick={() => mode && charger(mode)}>Réessayer</button>
+        </div>
+      )}
 
       {n >= 10 && !resume && (
         <div className="actions">
-          <button className="ghost" disabled={occupe} onClick={() => charger({ method: "POST", body: JSON.stringify({ type: "synthese" }) })}>
-            {n >= obj ? "Remettre mon profil à jour" : "M'arrêter là et mettre à jour mon profil"}
+          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, { method: "POST", body: JSON.stringify({ type: "synthese", mode }) })}>
+            Mettre mon profil à jour maintenant
           </button>
         </div>
       )}
