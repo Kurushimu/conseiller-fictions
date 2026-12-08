@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { debloquer, dicteeDisponible, dicter, lectureDisponible, parler, taire } from "@/lib/voix";
 import { ModeBadge, QuotaLigne, RecoCard } from "@/components/RecoCard";
 import { api } from "@/lib/client";
 import { MOTIFS_ARRET, type MotifArret, type Profile, type RecommendResult } from "@/lib/types";
@@ -92,6 +93,17 @@ function Carte({ a, onFait }: { a: Action; onFait: (etat: Action["etat"]) => voi
   );
 }
 
+/** Ce qu'on lit à voix haute pour une réponse : le texte, puis le mot du conseiller et les titres proposés. */
+function aLire(m: Message): string {
+  const morceaux = [m.content];
+  if (m.reco) {
+    if (m.reco.mot_du_conseiller) morceaux.push(m.reco.mot_du_conseiller);
+    const titres = m.reco.recommandations.map((r) => r.titre_vf).filter(Boolean);
+    if (titres.length) morceaux.push(`Je te propose : ${titres.join(", ")}.`);
+  }
+  return morceaux.join(". ");
+}
+
 export default function Discuter() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [saisie, setSaisie] = useState("");
@@ -99,6 +111,55 @@ export default function Discuter() {
   const [erreur, setErreur] = useState("");
   const [mine, setMine] = useState<string[]>([]);
   const bas = useRef<HTMLDivElement>(null);
+  // Voix : dictée au micro et lecture à voix haute (gratuites, dans le navigateur).
+  const [micOk, setMicOk] = useState(false);
+  const [voixOk, setVoixOk] = useState(false);
+  const [ecoute, setEcoute] = useState(false);
+  const [lu, setLu] = useState<number | null>(null);
+  const [lireAuto, setLireAuto] = useState(false);
+  const dictee = useRef<{ stop(): void } | null>(null);
+
+  useEffect(() => {
+    setMicOk(dicteeDisponible());
+    setVoixOk(lectureDisponible());
+    setLireAuto(localStorage.getItem("discuter-lire") === "1");
+    return () => taire();
+  }, []);
+
+  function lire(i: number, texte: string) {
+    if (lu === i) {
+      taire();
+      return setLu(null);
+    }
+    setLu(i);
+    parler(texte, () => setLu((x) => (x === i ? null : x)));
+  }
+
+  function micro() {
+    if (ecoute) return dictee.current?.stop();
+    taire();
+    debloquer();
+    setLu(null);
+    setErreur("");
+    const avant = saisie.trim();
+    const r = dicter({
+      onTexte: (t) => setSaisie(avant ? `${avant} ${t}` : t),
+      onFin: (t) => {
+        setEcoute(false);
+        dictee.current = null;
+        const texte = (avant ? `${avant} ${t}` : t).trim();
+        if (t.trim()) envoyer(texte, true);
+      },
+      onErreur: (m) => {
+        setEcoute(false);
+        setErreur(m);
+      },
+    });
+    if (r) {
+      dictee.current = r;
+      setEcoute(true);
+    }
+  }
 
   useEffect(() => {
     try {
@@ -111,7 +172,7 @@ export default function Discuter() {
     bas.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  async function envoyer(texte: string) {
+  async function envoyer(texte: string, vocal = false) {
     if (!texte.trim() || envoi) return;
     const suite = [...messages, { role: "user" as const, content: texte.trim() }];
     setMessages(suite);
@@ -123,7 +184,14 @@ export default function Discuter() {
         method: "POST",
         body: JSON.stringify({ messages: suite.map(pourApi) }),
       });
-      setMessages([...suite, { role: "assistant", content: r.reponse, actions: r.actions, reco: r.reco, note: r.note }]);
+      const rep: Message = { role: "assistant", content: r.reponse, actions: r.actions, reco: r.reco, note: r.note };
+      setMessages([...suite, rep]);
+      // Demande dictée (ou lecture auto activée) : on lit la réponse.
+      if ((vocal || lireAuto) && lectureDisponible()) {
+        const i = suite.length;
+        setLu(i);
+        parler(aLire(rep), () => setLu((x) => (x === i ? null : x)));
+      }
     } catch (e) {
       setErreur(e instanceof Error ? e.message : "Erreur");
     } finally {
@@ -156,6 +224,16 @@ export default function Discuter() {
             }}
           >
             {m.content}
+            {m.role === "assistant" && voixOk && (
+              <button
+                className="ghost"
+                aria-label={lu === i ? "Arrêter la lecture" : "Lire à voix haute"}
+                onClick={() => lire(i, aLire(m))}
+                style={{ marginLeft: 6, padding: "0 6px", minHeight: 0, fontSize: 14, verticalAlign: "middle" }}
+              >
+                {lu === i ? "⏹" : "🔊"}
+              </button>
+            )}
             {m.actions?.map((a, j) => <Carte key={j} a={a} onFait={(etat) => marquer(i, j, etat)} />)}
             {m.note && <p className="muted">{m.note}</p>}
             {m.reco && (
@@ -196,18 +274,51 @@ export default function Discuter() {
               envoyer(saisie);
             }
           }}
-          placeholder="Écris ici…"
+          placeholder={ecoute ? "J'écoute… parle maintenant" : micOk ? "Écris ici, ou touche 🎤 pour parler…" : "Écris ici…"}
           style={{ minHeight: 44, flex: 1 }}
         />
-        <button onClick={() => envoyer(saisie)} disabled={envoi || !saisie.trim()}>
+        {micOk && (
+          <button
+            className={ecoute ? "" : "ghost"}
+            onClick={micro}
+            disabled={envoi}
+            aria-label={ecoute ? "Arrêter la dictée" : "Parler"}
+            style={ecoute ? { background: "var(--danger, #c0392b)", color: "#fff" } : undefined}
+          >
+            {ecoute ? "⏹" : "🎤"}
+          </button>
+        )}
+        <button
+          onClick={() => {
+            if (lireAuto) debloquer();
+            envoyer(saisie);
+          }}
+          disabled={envoi || !saisie.trim()}
+        >
           Envoyer
         </button>
       </div>
-      {messages.length > 0 && (
-        <button className="ghost" style={{ marginTop: 8 }} onClick={() => setMessages([])}>
-          Nouvelle discussion
-        </button>
-      )}
+      <div className="actions" style={{ marginTop: 8 }}>
+        {messages.length > 0 && (
+          <button className="ghost" onClick={() => setMessages([])}>
+            Nouvelle discussion
+          </button>
+        )}
+        {voixOk && (
+          <button
+            className={`chip ${lireAuto ? "on" : ""}`}
+            onClick={() => {
+              const v = !lireAuto;
+              setLireAuto(v);
+              localStorage.setItem("discuter-lire", v ? "1" : "0");
+              if (!v) taire();
+            }}
+          >
+            🔊 Lire les réponses {lireAuto ? "(toujours)" : "(quand je parle)"}
+          </button>
+        )}
+      </div>
+      {!micOk && voixOk && <p className="muted">Pour dicter, utilise le micro de ton clavier.</p>}
     </>
   );
 }
