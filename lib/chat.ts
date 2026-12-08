@@ -8,7 +8,7 @@ import { getProfile, listJournal } from "./db";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
 import { findTitle, tmdbConfigured } from "./tmdb";
-import { STATUTS, type JournalEntry } from "./types";
+import { MOTIFS_ARRET, STATUTS, type JournalEntry } from "./types";
 
 export const MODELE_CHAT = "claude-haiku-5-5";
 
@@ -26,7 +26,8 @@ const ActionSchema = z.object({
   annee: z.number().int().nullable(),
   statut: z.enum(STATUTS).nullable(),
   note: z.number().nullable().describe("sur 10, seulement s'il l'a donnée ou acceptée"),
-  progression: z.string().nullable(),
+  progression: z.string().nullable().describe("où il en est, format « Saison 2, épisode 5 », « Tome 3, chapitre 12 » ou « 45 min sur 2 h 10 »"),
+  motif_arret: z.enum(["decroche", "pas_aime"]).nullable().describe("s'il s'est arrêté en route : decroche (manque de temps, sortie hebdo, pas un rejet) ou pas_aime"),
   plu: z.string().nullable().describe("ce qui lui a plu, en quelques mots, avec ses mots"),
   deplu: z.string().nullable().describe("ce qui lui a déplu, en quelques mots, avec ses mots"),
   resume: z.string().describe("le changement en une ligne, ex. « Dune : Deuxième partie → Vu, 9/10 »"),
@@ -44,6 +45,7 @@ Ce que tu fais :
    - Œuvre déjà dans le journal (liste ci-dessous, avec #id) → op "modifier" avec son journal_id ; ne remplis que ce qui change.
    - Sinon → op "ajouter", avec le titre français officiel, le titre original et l'année.
    - Statuts possibles : ${STATUTS.join(", ")}. Note sur 10 seulement s'il la donne ou accepte celle que tu proposes. Plu / déplu : ses mots, résumés.
+   - Vu en partie (« j'ai vu la moitié de X, j'ai décroché ») : statut « À reprendre » s'il compte reprendre, « Abandonné » sinon (« En cours » s'il continue), la progression la plus précise possible, et le motif : decroche (manque de temps, sortie hebdo, pas accroché au rythme sans rejet) ou pas_aime (avec la raison dans déplu). Si le motif n'est pas clair, demande-le.
    - N'invente rien : s'il manque une info décisive (quelle saison, quel film d'une saga ?), demande-la au lieu de deviner.
    - Les changements ne sont appliqués que s'il les valide : dis-lui simplement de vérifier la carte.
 2. Il veut noter ses œuvres (« aide-moi à noter mon journal ») : prends les œuvres vues ou lues SANS note (liste ci-dessous), UNE à la fois. Pose une question courte (qu'en as-tu pensé ? ce qui t'a marqué ?). Quand il répond, propose une note sur 10 cohérente avec ce qu'il dit, dans une action "modifier", puis enchaîne sur la suivante.
@@ -52,7 +54,7 @@ Ce que tu fais :
 Règles : ZÉRO spoiler, surtout sur ce qu'il est en train de voir ou lire (respecte sa progression). Réponses courtes, faciles à lire sur téléphone.`;
 
 function ligneJournal(e: JournalEntry): string {
-  const bits = [e.statut, e.note !== null ? `${e.note}/10` : null, e.progression, e.plu && `plu : ${e.plu}`, e.deplu && `déplu : ${e.deplu}`];
+  const bits = [e.statut, e.note !== null ? `${e.note}/10` : null, e.progression, e.motif_arret ? MOTIFS_ARRET[e.motif_arret] : null, e.plu && `plu : ${e.plu}`, e.deplu && `déplu : ${e.deplu}`];
   return `#${e.id} [${e.categorie}] ${e.titre} — ${bits.filter(Boolean).join(" · ")}`;
 }
 

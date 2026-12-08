@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Nettoyage from "@/components/Nettoyage";
 import { api } from "@/lib/client";
-import { STATUTS, TYPES, type Categorie, type JournalEntry, type JournalInput } from "@/lib/types";
+import { MOTIFS_ARRET, STATUTS, STATUTS_PARTIELS, TYPES, type Categorie, type JournalEntry, type JournalInput, type MotifArret } from "@/lib/types";
 import { STATUT_CLASS } from "@/lib/ui";
 
 const ONGLETS: { cat: Categorie; label: string }[] = [
@@ -27,6 +27,60 @@ const vide = (categorie: Categorie): JournalInput => ({
   tmdb_id: null,
   tmdb_media: null,
 });
+
+/** Saisie guidée : saison/épisode (saisons TMDB), tome/chapitre, ou minute pour un film. */
+function Progression({ entree, onChange }: { entree: JournalInput; onChange: (p: string) => void }) {
+  const [saisons, setSaisons] = useState<{ saison: number; episodes: number }[]>([]);
+  const nums = (entree.progression ?? "").match(/\d+/g)?.map(Number) ?? [];
+  const [a, setA] = useState<number | "">(nums[0] ?? "");
+  const [b, setB] = useState<number | "">(nums[1] ?? "");
+  useEffect(() => {
+    if (entree.categorie === "serie" && entree.tmdb_id && entree.tmdb_media === "tv") {
+      fetch(`/api/tmdb/saisons?id=${entree.tmdb_id}`)
+        .then((r) => (r.ok ? r.json() : []))
+        .then(setSaisons, () => {});
+    }
+  }, [entree.categorie, entree.tmdb_id, entree.tmdb_media]);
+
+  const maj = (x: number | "", y: number | "") => {
+    setA(x);
+    setB(y);
+    if (x === "") return;
+    if (entree.categorie === "serie") onChange(`Saison ${x}${y !== "" ? `, épisode ${y}` : ""}`);
+    else if (entree.categorie === "livre") onChange(`Tome ${x}${y !== "" ? `, chapitre ${y}` : ""}`);
+    else onChange(`${x} min${y !== "" ? ` sur ${y} min` : ""}`);
+  };
+  const lib =
+    entree.categorie === "serie" ? ["Saison", "Épisode"] : entree.categorie === "livre" ? ["Tome", "Chapitre"] : ["Arrêté à (min)", "Durée (min)"];
+  const maxEp = saisons.find((s) => s.saison === a)?.episodes;
+  const num = (v: string) => (v === "" ? "" : Math.max(0, Number(v)));
+  return (
+    <div className="row">
+      <div className="grow">
+        <label>{lib[0]}</label>
+        {saisons.length ? (
+          <select value={a} onChange={(x) => maj(num(x.target.value), "")}>
+            <option value="">—</option>
+            {saisons.map((s) => (
+              <option key={s.saison} value={s.saison}>
+                Saison {s.saison} ({s.episodes} ép.)
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input type="number" min={0} value={a} onChange={(x) => maj(num(x.target.value), b)} />
+        )}
+      </div>
+      <div className="grow">
+        <label>
+          {lib[1]}
+          {maxEp ? ` (sur ${maxEp})` : ""}
+        </label>
+        <input type="number" min={0} max={maxEp} value={b} onChange={(x) => maj(a, num(x.target.value))} />
+      </div>
+    </div>
+  );
+}
 
 function Editeur({ entry, onDone }: { entry: JournalInput & { id?: number }; onDone: () => void }) {
   const [e, setE] = useState(entry);
@@ -67,8 +121,21 @@ function Editeur({ entry, onDone }: { entry: JournalInput & { id?: number }; onD
           </select>
         </div>
       </div>
+      {STATUTS_PARTIELS.includes(e.statut) && (
+        <>
+          <Progression entree={e} onChange={(p) => set("progression", p)} />
+          <label>Pourquoi tu t&apos;es arrêté ?</label>
+          <div className="chips">
+            {(Object.keys(MOTIFS_ARRET) as MotifArret[]).map((m) => (
+              <button key={m} className={`chip ${e.motif_arret === m ? (m === "pas_aime" ? "off" : "on") : ""}`} onClick={() => set("motif_arret", e.motif_arret === m ? null : m)}>
+                {MOTIFS_ARRET[m]}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <label>Où j&apos;en suis</label>
-      <input value={e.progression ?? ""} onChange={(x) => set("progression", x.target.value)} placeholder="Ex. : début du tome 6, saison 2 épisode 4" />
+      <input value={e.progression ?? ""} onChange={(x) => set("progression", x.target.value)} placeholder="Ex. : Saison 2, épisode 4 · Tome 6, chapitre 3" />
       <label>Note /10</label>
       <input type="number" min={0} max={10} step={0.5} value={e.note ?? ""} onChange={(x) => set("note", x.target.value === "" ? null : Number(x.target.value))} />
       <label>Ce qui m&apos;a plu</label>
@@ -146,7 +213,7 @@ export default function Journal() {
           {r.note !== null && <span className="muted"> · {r.note}/10</span>}
           {r.possede && <span> · 📦</span>}
           {introuvable(r) && <span className="muted"> · ⚠️ pas trouvé sur TMDB</span>}
-          {r.progression && <div className="muted">{r.progression}</div>}
+          {(r.progression || r.motif_arret) && <div className="muted">{[r.progression, r.motif_arret && (r.motif_arret === "decroche" ? "💤 décroché" : "👎 pas aimé")].filter(Boolean).join(" · ")}</div>}
         </button>
       ))}
       {rows.length === 0 && <p className="muted">Rien ici pour l&apos;instant.</p>}

@@ -20,6 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </main>
         <nav className="tabbar">
           <Link href="/">✨ Envie</Link>
+          <Link href="/discuter">💬 Discuter</Link>
           <Link href="/journal">📒 Journal</Link>
           <Link href="/profil">👤 Profil</Link>
         </nav>

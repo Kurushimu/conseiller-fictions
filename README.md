@@ -127,6 +127,8 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
 - **« Tu préfères… ? »** (Profil → œuvres de référence) : 50 duels d'affiches proposés par Claude Haiku 5.5,
   environ 0,03 $ la session complète (mesuré avec `npx.cmd tsx --conditions react-server scripts/simule-duels.ts`,
   sur une base temporaire). Les œuvres vues vont dans le journal ; à 50, le profil est mis à jour.
+- **Discuter** : Claude Haiku 5.5 comprend ce que tu racontes et propose des cartes à valider pour le journal
+  (environ 0,001 $ par message, mesuré avec `scripts/simule-discussion.ts`) ; une demande de reco passe par Sonnet.
 - **Livres** : pas de dispo automatique pour l'instant ; le conseiller indique l'éditeur et le format.
 - Le message « ExperimentalWarning: SQLite is an experimental feature » au démarrage est normal : c'est la base intégrée à Node, tu peux l'ignorer.
 - Mot de passe oublié : pas encore géré. Pour l'instant, supprime le compte dans la base ou recrée-en un.
