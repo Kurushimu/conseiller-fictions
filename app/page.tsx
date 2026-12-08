@@ -13,6 +13,17 @@ const RACCOURCIS = [
   "Épique", "Chill", "Sombre", "Drôle", "Émouvant", "Tendu",
 ];
 
+/** « claude-sonnet-5-5 » → « Sonnet 5.5 » (l'identifiant brut est dans les logs du serveur). */
+function nomModele(ids: string[]): string {
+  return ids
+    .map((id) => {
+      const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
+      if (!m) return id;
+      return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+    })
+    .join(" + ");
+}
+
 function Providers({ titre, list, mine }: { titre: string; list: Provider[]; mine: string[] }) {
   if (!list.length) return null;
   return (
@@ -188,6 +199,11 @@ export default function Home() {
             </details>
           )}
           <p className="attrib">
+            {nomModele(result.usage.modeles)}
+            {result.usage.fallback && " (modèle de secours utilisé)"} ·{" "}
+            {(result.usage.input + result.usage.cache_read + result.usage.cache_write + result.usage.output).toLocaleString("fr-BE")} tokens
+            {result.usage.cout_usd !== null && ` · ≈ ${result.usage.cout_usd.toLocaleString("fr-BE", { maximumFractionDigits: 3 })} $`}
+            <br />
             Tokens : {result.usage.input} entrée, {result.usage.cache_read} lus en cache, {result.usage.cache_write} mis en cache, {result.usage.output} sortie.
           </p>
         </>

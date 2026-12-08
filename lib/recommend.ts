@@ -73,7 +73,33 @@ async function askClaude(profile: Profile, journal: JournalEntry[], envie: strin
   if (response.stop_reason === "max_tokens" || !response.parsed_output) {
     throw new ConseillerError("Réponse incomplète du conseiller, réessaie.");
   }
-  return { data: response.parsed_output, usage: response.usage };
+  // Le modèle qui a vraiment répondu : celui de l'entrée « fallback_message » si l'API a basculé.
+  const secours = (response.usage.iterations ?? []).find((i) => i.type === "fallback_message");
+  const modele = secours && "model" in secours ? String(secours.model) : String(response.model);
+  console.log(
+    `[conseiller] modèle demandé ${MODEL}, a répondu : ${modele}${secours ? " (FALLBACK)" : ""} · ` +
+      `tokens entrée ${response.usage.input_tokens}, cache lu ${response.usage.cache_read_input_tokens ?? 0}, ` +
+      `cache écrit ${response.usage.cache_creation_input_tokens ?? 0}, sortie ${response.usage.output_tokens}`,
+  );
+  return { data: response.parsed_output, usage: response.usage, modele, fallback: Boolean(secours) };
+}
+
+// Tarifs publics Anthropic en $ par million de tokens (déc. 2026).
+// Cache : écriture 5 min = 1,25 × l'entrée ; lecture = tarif « cache read » du modèle.
+const TARIFS: Record<string, { input: number; output: number; cache_read: number }> = {
+  "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.1 },
+  "claude-sonnet-5": { input: 2, output: 10, cache_read: 0.2 },
+  "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2 },
+  "claude-opus-4-8": { input: 5, output: 25, cache_read: 0.5 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cache_read: 0.01 },
+};
+
+function coutAppel(modele: string, u: Anthropic.Beta.BetaUsage): number | null {
+  const t = TARIFS[modele];
+  if (!t) return null;
+  const write = u.cache_creation_input_tokens ?? 0;
+  const read = u.cache_read_input_tokens ?? 0;
+  return (u.input_tokens * t.input + write * t.input * 1.25 + read * t.cache_read + u.output_tokens * t.output) / 1_000_000;
 }
 
 async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
@@ -111,7 +137,15 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat }> {
 }
 
 export async function recommend(profile: Profile, journal: JournalEntry[], envie: string): Promise<RecommendResult> {
-  const usage = { input: 0, cache_read: 0, cache_write: 0, output: 0 };
+  const usage: RecommendResult["usage"] = {
+    input: 0,
+    cache_read: 0,
+    cache_write: 0,
+    output: 0,
+    modeles: [],
+    fallback: false,
+    cout_usd: 0,
+  };
   const exclus: string[] = [];
   const retenus = new Map<string, Recommendation>();
   let mot = "";
@@ -119,7 +153,11 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
 
   // Au plus 2 appels : le second seulement si les garde-fous ont vidé une case.
   for (let essai = 0; essai < 2 && retenus.size < SLOTS.length; essai++) {
-    const { data, usage: u } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]));
+    const { data, usage: u, modele, fallback } = await askClaude(profile, journal, envie, exclus.map((e) => e.split(" — ")[0]));
+    if (!usage.modeles.includes(modele)) usage.modeles.push(modele);
+    usage.fallback ||= fallback;
+    const cout = coutAppel(modele, u);
+    usage.cout_usd = cout === null || usage.cout_usd === null ? null : usage.cout_usd + cout;
     usage.input += u.input_tokens;
     usage.cache_read += u.cache_read_input_tokens ?? 0;
     usage.cache_write += u.cache_creation_input_tokens ?? 0;

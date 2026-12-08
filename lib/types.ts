@@ -68,5 +68,16 @@ export interface RecommendResult {
   mot_du_conseiller: string;
   question: string | null;
   exclus: string[]; // titres écartés par les garde-fous (pour transparence)
-  usage: { input: number; cache_read: number; cache_write: number; output: number };
+  usage: {
+    input: number;
+    cache_read: number;
+    cache_write: number;
+    output: number;
+    /** Modèle(s) qui ont réellement répondu, tels que renvoyés par l'API. */
+    modeles: string[];
+    /** Vrai si l'API a basculé sur un modèle de secours pour au moins un appel. */
+    fallback: boolean;
+    /** Coût estimé en dollars (tarifs publics), null si le modèle n'a pas de tarif connu. */
+    cout_usd: number | null;
+  };
 }
