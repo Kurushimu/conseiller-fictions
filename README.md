@@ -143,7 +143,7 @@ Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
   - *Lien admin* : les pseudos listés dans `ADMIN_RESETTERS` (ex. `Kuru`) voient dans leur Profil un champ pour créer un lien de
     réinitialisation pour un ami (usage unique, valable 24 h). Sans cette variable, c'est le compte `SEED_USERNAME`.
   - *Secours Railway* : dans Railway → Variables, ajoute `RESET_USER` (le pseudo) et `RESET_PASSWORD` (le nouveau mot de passe,
-    8 caractères minimum). Après le redéploiement, connecte-toi avec : il est appliqué une seule fois. Retire ensuite les deux variables.
+    8 caractères minimum). Après le redéploiement, connecte-toi avec : il est appliqué une seule fois. Pour vérifier depuis le téléphone, ouvre `/api/auth/reset` (dit si c'est appliqué, trop court ou si le pseudo est introuvable). Retire ensuite les deux variables.
 
 ## Développement
 

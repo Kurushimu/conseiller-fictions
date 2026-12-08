@@ -102,9 +102,11 @@ export function createUser(username: string, passHash: string): number {
 }
 
 export function findUser(username: string): { id: number; username: string; pass_hash: string } | undefined {
-  return getDb().prepare("SELECT id, username, pass_hash FROM users WHERE username = ?").get(username) as
-    | { id: number; username: string; pass_hash: string }
-    | undefined;
+  // Pseudo exact d'abord, puis sans tenir compte des majuscules (« kuru » retrouve « Kuru »).
+  const d = getDb();
+  type U = { id: number; username: string; pass_hash: string };
+  return (d.prepare("SELECT id, username, pass_hash FROM users WHERE username = ?").get(username) ??
+    d.prepare("SELECT id, username, pass_hash FROM users WHERE username = ? COLLATE NOCASE ORDER BY id LIMIT 1").get(username)) as U | undefined;
 }
 
 export function getUsername(id: number): string | null {
