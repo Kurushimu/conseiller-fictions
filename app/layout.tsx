@@ -4,8 +4,9 @@ import Attribution from "@/components/Attribution";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Conseiller fictions",
-  description: "Ton conseiller perso en films, séries et lectures",
+  title: "Flair",
+  description: "Flair, l'appli qui a du flair pour tes goûts : films, séries, animés et lectures",
+  appleWebApp: { title: "Flair", capable: true, statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#14121a" };

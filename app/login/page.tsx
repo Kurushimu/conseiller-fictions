@@ -27,7 +27,8 @@ export default function Login() {
 
   return (
     <>
-      <h1>🎬 Conseiller fictions</h1>
+      <h1>🎬 Flair</h1>
+      <p className="sub">L&apos;appli qui a du flair pour tes goûts : films, séries, animés et lectures.</p>
       <p className="sub">Ton pote cinéphile et lecteur, qui connaît tes goûts.</p>
       <div className="tabs">
         <button className={mode === "login" ? "" : "ghost"} onClick={() => setMode("login")}>Connexion</button>

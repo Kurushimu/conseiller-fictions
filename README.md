@@ -1,4 +1,6 @@
-# Conseiller fictions (prototype)
+# Flair (prototype)
+
+*Nom provisoire, tant que sa disponibilité (domaine, stores, marque Benelux) n'est pas vérifiée. Le dépôt et l'adresse Railway gardent leur ancien nom pour l'instant.*
 
 Ton conseiller perso en films, séries et lectures : tu décris ton envie du moment, il te propose
 **3 œuvres** (un choix sûr, un choix un peu à côté, un pari) avec la **dispo en Belgique**,
