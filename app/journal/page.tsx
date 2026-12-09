@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Annuler from "@/components/Annuler";
+import ListeEnvies from "@/components/ListeEnvies";
 import Nettoyage from "@/components/Nettoyage";
 import { api } from "@/lib/client";
 import { MOTIFS_ARRET, STATUTS, STATUTS_PARTIELS, TYPES, type Categorie, type JournalEntry, type JournalInput, type MotifArret } from "@/lib/types";
@@ -26,6 +28,7 @@ const vide = (categorie: Categorie): JournalInput => ({
   possede_detail: null,
   tmdb_id: null,
   tmdb_media: null,
+  cadeau: false,
 });
 
 /** Saisie guidée : saison/épisode (saisons TMDB), tome/chapitre, ou minute pour un film. */
@@ -158,6 +161,10 @@ function Editeur({ entry, onDone }: { entry: JournalInput & { id?: number }; onD
           </div>
         </div>
       )}
+      <label className="row" style={{ color: "var(--text)" }}>
+        <input type="checkbox" style={{ width: "auto" }} checked={Boolean(e.cadeau)} onChange={(x) => set("cadeau", x.target.checked)} />
+        🎁 Idée cadeau (dans ma liste d&apos;envies partageable)
+      </label>
       {error && <p className="error">{error}</p>}
       <div className="actions">
         <button onClick={save}>Enregistrer</button>
@@ -172,13 +179,22 @@ export default function Journal() {
   const [cat, setCat] = useState<Categorie>("film");
   const [items, setItems] = useState<JournalEntry[]>([]);
   const [edit, setEdit] = useState<(JournalInput & { id?: number }) | null>(null);
+  const [filtre, setFiltre] = useState<"tout" | "collection" | "cadeau">("tout");
+  const [modifs, setModifs] = useState(0);
 
-  const load = () => api<JournalEntry[]>("/api/journal").then(setItems, () => {});
+  const load = () => {
+    setModifs((n) => n + 1);
+    return api<JournalEntry[]>("/api/journal").then(setItems, () => {});
+  };
   useEffect(() => {
     load();
   }, []);
 
-  const rows = items.filter((i) => i.categorie === cat);
+  const garde = (i: JournalEntry) => (filtre === "collection" ? i.possede : filtre === "cadeau" ? Boolean(i.cadeau) : true);
+  const visibles = items.filter(garde);
+  const rows = visibles.filter((i) => i.categorie === cat);
+  const nbCollection = items.filter((i) => i.possede).length;
+  const nbCadeaux = items.filter((i) => i.cadeau).length;
   const introuvable = (i: JournalEntry) => i.categorie !== "livre" && i.tmdb_checked && !i.tmdb_id && !i.tmdb_collection;
   const nbIntrouvables = items.filter(introuvable).length;
 
@@ -187,6 +203,7 @@ export default function Journal() {
       <h1>Mon journal</h1>
       <p className="sub">Ce que tu as vu, lu, commencé ou envie de découvrir. Le conseiller s&apos;en sert à chaque demande.{" "}
         <a href="/profil#letterboxd">Importer depuis Letterboxd</a></p>
+      <Annuler rafraichir={modifs} onFini={load} />
       <Nettoyage onFini={load} />
       {nbIntrouvables > 0 && (
         <p className="muted">
@@ -194,10 +211,22 @@ export default function Journal() {
           Corrige leur titre (titre exact, éventuellement avec l&apos;année entre parenthèses, une œuvre par ligne plutôt qu&apos;une saga entière).
         </p>
       )}
+      <ListeEnvies nb={nbCadeaux} />
+      <div className="chips" style={{ marginBottom: 0 }}>
+        <button className={`chip ${filtre === "tout" ? "on" : ""}`} onClick={() => setFiltre("tout")}>
+          Tout
+        </button>
+        <button className={`chip ${filtre === "collection" ? "on" : ""}`} onClick={() => setFiltre(filtre === "collection" ? "tout" : "collection")}>
+          📦 Ma collection ({nbCollection})
+        </button>
+        <button className={`chip ${filtre === "cadeau" ? "on" : ""}`} onClick={() => setFiltre(filtre === "cadeau" ? "tout" : "cadeau")}>
+          🎁 Idées cadeaux ({nbCadeaux})
+        </button>
+      </div>
       <div className="tabs">
         {ONGLETS.map((o) => (
           <button key={o.cat} className={cat === o.cat ? "" : "ghost"} onClick={() => { setCat(o.cat); setEdit(null); }}>
-            {o.label} ({items.filter((i) => i.categorie === o.cat).length})
+            {o.label} ({visibles.filter((i) => i.categorie === o.cat).length})
           </button>
         ))}
       </div>
@@ -212,11 +241,23 @@ export default function Journal() {
           <span className={`status st-${STATUT_CLASS[r.statut]}`}>{r.statut}</span>
           {r.note !== null && <span className="muted"> · {r.note}/10</span>}
           {r.possede && <span> · 📦</span>}
+          {r.cadeau && <span> · 🎁</span>}
+          {filtre === "collection" && (r.support || r.possede_detail) && (
+            <div className="muted">📦 {[r.support, r.possede_detail].filter(Boolean).join(" · ")}</div>
+          )}
           {introuvable(r) && <span className="muted"> · ⚠️ pas trouvé sur TMDB</span>}
           {(r.progression || r.motif_arret) && <div className="muted">{[r.progression, r.motif_arret && (r.motif_arret === "decroche" ? "💤 décroché" : "👎 pas aimé")].filter(Boolean).join(" · ")}</div>}
         </button>
       ))}
-      {rows.length === 0 && <p className="muted">Rien ici pour l&apos;instant.</p>}
+      {rows.length === 0 && (
+        <p className="muted">
+          {filtre === "collection"
+            ? "Rien dans ta collection ici. Coche « 📦 Je le possède » sur une œuvre."
+            : filtre === "cadeau"
+              ? "Aucune idée cadeau ici. Coche « 🎁 Idée cadeau » sur une œuvre."
+              : "Rien ici pour l'instant."}
+        </p>
+      )}
     </>
   );
 }

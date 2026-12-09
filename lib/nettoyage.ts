@@ -1,6 +1,6 @@
 // Nettoyage des ajouts de l'ancien jeu de duels (avant le 08/12/2026) : chaque affiche était cochée « Vu »
 // par défaut, si bien que les DEUX œuvres de chaque duel partaient dans le journal, même sans choix explicite.
-import { deleteJournal, getDb, listJournal } from "./db";
+import { deleteJournal, getDb, listJournal, sauvegarderJournal } from "./db";
 import { sameTitle } from "./guardrails";
 import type { JournalEntry } from "./types";
 
@@ -59,6 +59,7 @@ export function candidatsNettoyage(userId: number): Candidat[] {
 export function nettoyer(userId: number, ids: number[]): number {
   const ok = new Set(candidatsNettoyage(userId).map((c) => c.id));
   let n = 0;
+  if (ids.some((id) => ok.has(id))) sauvegarderJournal(userId, "Nettoyage du journal", true);
   for (const id of ids) {
     if (!ok.has(id)) continue;
     deleteJournal(userId, id);

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/client";
 import { isMine } from "@/lib/platforms";
-import type { Provider, Recommendation } from "@/lib/types";
+import { RAISONS_REFUS, type Provider, type RaisonRefus, type Recommendation } from "@/lib/types";
 import { SLOT_LABEL } from "@/lib/ui";
 
 /** « claude-sonnet-5-5 » → « Sonnet 5.5 » (l'identifiant brut est dans les logs du serveur). */
@@ -117,12 +117,74 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
   );
 }
 
+/** « Pas pour moi » : une raison (et une phrase si on veut), pour que Flair apprenne des refus. */
+function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => void; onFini: (texte: string) => void }) {
+  const [raison, setRaison] = useState<RaisonRefus | null>(null);
+  const [phrase, setPhrase] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const cat = categorieOf(r);
+
+  async function envoyer(choix: RaisonRefus, texte: string) {
+    setEnvoi(true);
+    setErreur("");
+    try {
+      await api("/api/refus", {
+        method: "POST",
+        body: JSON.stringify({
+          reco: { titre_vf: r.titre_vf, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media, sous_genres: r.sous_genres },
+          categorie: cat,
+          raison: choix,
+          phrase: texte,
+        }),
+      });
+      onFini(`Écarté : ${RAISONS_REFUS[choix].toLowerCase()}. Flair s'en souviendra.`);
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : "Erreur");
+      setEnvoi(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="chips">
+        <button className="chip" onClick={onDejaVu}>
+          Déjà {cat === "livre" ? "lu" : "vu"}
+        </button>
+        {(Object.keys(RAISONS_REFUS) as RaisonRefus[]).map((k) => (
+          <button
+            key={k}
+            className={`chip ${raison === k ? "on" : ""}`}
+            disabled={envoi}
+            // Une raison suffit : on enregistre tout de suite, sauf « Autre » qui demande une phrase.
+            onClick={() => (k === "autre" ? setRaison(k) : envoyer(k, ""))}
+          >
+            {RAISONS_REFUS[k]}
+          </button>
+        ))}
+      </div>
+      {raison === "autre" && (
+        <>
+          <input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder="En une phrase : pourquoi pas celle-là ?" style={{ width: "100%" }} autoFocus />
+          <div className="actions">
+            <button onClick={() => envoyer("autre", phrase)} disabled={envoi || !phrase.trim()}>
+              {envoi ? "…" : "Écarter"}
+            </button>
+          </div>
+        </>
+      )}
+      {erreur && <p className="error">{erreur}</p>}
+    </div>
+  );
+}
+
 export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [avisOuvert, setAvisOuvert] = useState(false);
+  const [refusOuvert, setRefusOuvert] = useState(false);
   const cat = categorieOf(r);
 
-  async function addToJournal(statut: string) {
+  async function addToJournal(statut: string, cadeau = false) {
     const ok = await api("/api/journal", {
       method: "POST",
       body: JSON.stringify({
@@ -139,12 +201,13 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
         possede_detail: null,
         tmdb_id: r.tmdb_id,
         tmdb_media: r.tmdb_media,
+        cadeau,
       }),
     }).then(
       () => true,
       () => false,
     );
-    setSaved(ok ? `Ajouté au journal : ${statut}` : "Erreur d'enregistrement");
+    setSaved(ok ? (cadeau ? "🎁 Ajouté à ta liste d'envies" : `Ajouté au journal : ${statut}`) : "Erreur d'enregistrement");
   }
 
   const d = r.dispo;
@@ -158,7 +221,9 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
         <div>
           <h2>{r.titre_vf}</h2>
           {r.titre_vo && r.titre_vo !== r.titre_vf && <div className="meta">{r.titre_vo}</div>}
+          {r.auteurs && r.auteurs.length > 0 && <div className="meta">de {r.auteurs.join(", ")}</div>}
           <div className="meta">{[r.annee, r.format, r.duree].filter(Boolean).join(" · ")}</div>
+          {r.pages ? <div className="meta">≈ {r.pages} pages (tome 1 ou volume unique)</div> : null}
           <div className="tags">
             {r.sous_genres.map((g) => (
               <span key={g} className="tag">
@@ -194,6 +259,14 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
             <span className="muted">Où le trouver : </span>
             {r.ou_le_trouver}
             {rien && <div className="attrib">Aucune offre trouvée en Belgique sur TMDB pour l&apos;instant.</div>}
+            {r.fiche && (
+              <div className="attrib">
+                Fiche et couverture :{" "}
+                <a href={r.fiche} target="_blank" rel="noreferrer">
+                  Open Library
+                </a>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -205,12 +278,31 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
             <button className="ghost" onClick={() => addToJournal("À voir / lire")}>
               + Ma liste
             </button>
-            <button className="ghost" onClick={() => setAvisOuvert(!avisOuvert)}>
+            <button className="ghost" onClick={() => { setAvisOuvert(!avisOuvert); setRefusOuvert(false); }}>
               Je l&apos;ai {cat === "livre" ? "lu" : "vu"}
+            </button>
+            <button className="ghost" onClick={() => addToJournal("À voir / lire", true)} title="Ajouter à ma liste d'envies (idées cadeaux)">
+              🎁
+            </button>
+            <button className="ghost" onClick={() => { setRefusOuvert(!refusOuvert); setAvisOuvert(false); }}>
+              👎 Pas pour moi
             </button>
           </>
         )}
       </div>
+      {refusOuvert && !saved && (
+        <Refuser
+          r={r}
+          onDejaVu={() => {
+            setRefusOuvert(false);
+            setAvisOuvert(true);
+          }}
+          onFini={(t) => {
+            setSaved(t);
+            setRefusOuvert(false);
+          }}
+        />
+      )}
       {avisOuvert && !saved && (
         <AvisRapide
           r={r}

@@ -35,6 +35,8 @@ export interface JournalEntry {
   tmdb_collection?: number | null;
   /** Vrai quand le serveur a déjà cherché l'œuvre sur TMDB (trouvée ou non). Géré par le serveur. */
   tmdb_checked?: boolean;
+  /** Dans sa liste d'envies partageable (idées cadeaux). */
+  cadeau?: boolean;
 }
 
 export type JournalInput = Omit<JournalEntry, "id" | "tmdb_collection" | "tmdb_checked">;
@@ -86,6 +88,10 @@ export interface Recommendation {
   tmdb_id: number | null;
   tmdb_media: "movie" | "tv" | null;
   dispo: Disponibilite | null;
+  /** Lectures : auteur(s), nombre de pages et fiche Open Library quand on la trouve. */
+  auteurs?: string[];
+  pages?: number | null;
+  fiche?: string | null;
 }
 
 export interface RecommendResult {
@@ -95,6 +101,8 @@ export interface RecommendResult {
   /** Une œuvre de sa liste « À voir / lire » qui colle à l'envie, rappelée à part (titre du journal). */
   rappel_liste: string | null;
   exclus: string[]; // titres écartés par les garde-fous (pour transparence)
+  /** Vrai si le filtre « seulement sur mes plateformes » était actif pour cette demande. */
+  filtre_plateformes?: boolean;
   /** « premium » (Sonnet, dans le quota) ou « eco » (Haiku, quota épuisé), et ce qu'il reste du quota. Ajouté par la route. */
   mode?: "premium" | "eco";
   quota?: { quota: number; restantes: number; illimite: boolean; periode: "month" | "day" | "total" };
@@ -110,4 +118,24 @@ export interface RecommendResult {
     /** Coût estimé en dollars (tarifs publics), null si le modèle n'a pas de tarif connu. */
     cout_usd: number | null;
   };
+}
+
+/** Raisons de refus d'une reco (« Pas pour moi »). « Déjà vu » passe par le retour « Je l'ai vu ». */
+export const RAISONS_REFUS = {
+  pas_mood: "Pas le mood",
+  trop_lent: "Trop lent / trop long",
+  pas_genre: "Pas mon genre",
+  pas_dispo: "Pas dispo pour moi",
+  autre: "Autre raison",
+} as const;
+export type RaisonRefus = keyof typeof RAISONS_REFUS;
+
+export interface Refus {
+  titre: string;
+  categorie: Categorie;
+  sous_genres: string[];
+  raison: RaisonRefus;
+  phrase: string | null;
+  cle: string;
+  created_at: string;
 }

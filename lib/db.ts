@@ -6,7 +6,7 @@ import { normalize } from "./guardrails";
 import { cleanPrefs } from "./prefs";
 import { MOTIFS_ARRET, PREFS_VIDES, type JournalEntry, type JournalInput, type Profile } from "./types";
 
-const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "data", "conseiller.db");
+export const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "data", "conseiller.db");
 
 let db: DatabaseSync | null = null;
 
@@ -73,12 +73,42 @@ export function getDb(): DatabaseSync {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (user_id, cle)
     );
+    -- Versions du journal (sauvegarde automatique avant chaque modification, pour « Annuler »).
+    CREATE TABLE IF NOT EXISTS journal_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      raison TEXT NOT NULL,
+      nb INTEGER NOT NULL,
+      contenu TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS journal_versions_user ON journal_versions(user_id, id);
+    -- Recos refusées avec une raison (« pas le mood », « trop lent »…) : le conseiller en tient compte.
+    CREATE TABLE IF NOT EXISTS reco_refus (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      cle TEXT NOT NULL,
+      categorie TEXT NOT NULL,
+      titre TEXT NOT NULL,
+      sous_genres TEXT NOT NULL DEFAULT '[]',
+      raison TEXT NOT NULL,
+      phrase TEXT
+    );
+    CREATE INDEX IF NOT EXISTS reco_refus_user ON reco_refus(user_id, id);
+    -- Lien public de la liste d'envies (idées cadeaux).
+    CREATE TABLE IF NOT EXISTS partages (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
   // Colonnes ajoutées après coup : rattachement TMDB du journal (saga + « déjà cherché »).
   const cols = (db.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name);
   if (!cols.includes("tmdb_collection")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_collection INTEGER");
   if (!cols.includes("motif_arret")) db.exec("ALTER TABLE journal ADD COLUMN motif_arret TEXT");
   if (!cols.includes("tmdb_checked")) db.exec("ALTER TABLE journal ADD COLUMN tmdb_checked INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("cadeau")) db.exec("ALTER TABLE journal ADD COLUMN cadeau INTEGER NOT NULL DEFAULT 0");
   // Profil de goûts guidé (JSON), ajouté après coup.
   const colsProfil = (db.prepare("PRAGMA table_info(profile)").all() as unknown as { name: string }[]).map((c) => c.name);
   if (!colsProfil.includes("prefs")) db.exec("ALTER TABLE profile ADD COLUMN prefs TEXT");
@@ -118,30 +148,31 @@ const PROFIL_VIDE = `Décris ici tes goûts en quelques lignes : tes films, sér
 
 // ---------- Journal ----------
 
-interface JournalRow extends Omit<JournalEntry, "possede" | "tmdb_checked"> {
+interface JournalRow extends Omit<JournalEntry, "possede" | "tmdb_checked" | "cadeau"> {
   possede: number;
   tmdb_checked: number;
+  cadeau: number;
 }
 
-const toEntry = (r: JournalRow): JournalEntry => ({ ...r, possede: r.possede === 1, tmdb_checked: r.tmdb_checked === 1 });
+const toEntry = (r: JournalRow): JournalEntry => ({ ...r, possede: r.possede === 1, tmdb_checked: r.tmdb_checked === 1, cadeau: r.cadeau === 1 });
 
 export function listJournal(userId: number): JournalEntry[] {
   const rows = getDb()
     .prepare(
       `SELECT id, categorie, titre, type, statut, progression, motif_arret, note, plu, deplu, possede, support, possede_detail, tmdb_id, tmdb_media,
-              tmdb_collection, tmdb_checked
+              tmdb_collection, tmdb_checked, cadeau
        FROM journal WHERE user_id = ? ORDER BY categorie, id`,
     )
     .all(userId) as unknown as JournalRow[];
   return rows.map(toEntry);
 }
 
-const COLS = ["categorie", "titre", "type", "statut", "progression", "motif_arret", "note", "plu", "deplu", "possede", "support", "possede_detail", "tmdb_id", "tmdb_media"] as const;
+const COLS = ["categorie", "titre", "type", "statut", "progression", "motif_arret", "note", "plu", "deplu", "possede", "support", "possede_detail", "tmdb_id", "tmdb_media", "cadeau"] as const;
 
 function values(e: Partial<JournalInput>): SQLInputValue[] {
   return COLS.map((c) => {
     const v = e[c];
-    if (c === "possede") return v ? 1 : 0;
+    if (c === "possede" || c === "cadeau") return v ? 1 : 0;
     if (c === "motif_arret") return typeof v === "string" && v in MOTIFS_ARRET ? v : null;
     if (v === undefined || v === "" || typeof v === "boolean") return null;
     return v;
@@ -149,6 +180,7 @@ function values(e: Partial<JournalInput>): SQLInputValue[] {
 }
 
 export function addJournal(userId: number, e: JournalInput): number {
+  sauvegardeAuto(userId, `Ajout de « ${e.titre} »`);
   const res = getDb()
     .prepare(`INSERT INTO journal (user_id, ${COLS.join(", ")}) VALUES (?, ${COLS.map(() => "?").join(", ")})`)
     .run(userId, ...values(e));
@@ -157,12 +189,16 @@ export function addJournal(userId: number, e: JournalInput): number {
 
 export function updateJournal(userId: number, id: number, e: JournalInput) {
   const d = getDb();
-  const old = d.prepare("SELECT titre, categorie FROM journal WHERE id = ? AND user_id = ?").get(id, userId) as
-    | { titre: string; categorie: string }
+  const old = d.prepare("SELECT titre, categorie, cadeau FROM journal WHERE id = ? AND user_id = ?").get(id, userId) as
+    | { titre: string; categorie: string; cadeau: number }
     | undefined;
+  if (!old) return;
+  sauvegardeAuto(userId, `Modification de « ${old.titre} »`);
   // Titre ou catégorie changés : on oublie l'ancien rattachement TMDB, il sera recherché à nouveau.
-  const relier = !old || old.titre !== e.titre || old.categorie !== e.categorie;
-  const input = relier ? { ...e, tmdb_id: null, tmdb_media: null } : e;
+  const relier = old.titre !== e.titre || old.categorie !== e.categorie;
+  // « Idée cadeau » non transmise (retour rapide, discussion…) : on garde la valeur actuelle.
+  const avecCadeau = { ...e, cadeau: e.cadeau ?? old.cadeau === 1 };
+  const input = relier ? { ...avecCadeau, tmdb_id: null, tmdb_media: null } : avecCadeau;
   d.prepare(`UPDATE journal SET ${COLS.map((c) => `${c} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ? AND user_id = ?`).run(
     ...values(input),
     id,
@@ -214,7 +250,9 @@ export function dedupeJournal(userId: number): string[] {
       m.tmdb_id ??= o.tmdb_id;
       m.tmdb_media ??= o.tmdb_media;
       m.tmdb_collection ??= o.tmdb_collection;
+      m.cadeau ||= o.cadeau;
     }
+    sauvegardeAuto(userId, "Fusion de doublons");
     d.exec("BEGIN");
     try {
       d.prepare(`UPDATE journal SET ${COLS.map((c) => `${c} = ?`).join(", ")}, tmdb_collection = ?, updated_at = datetime('now') WHERE id = ?`).run(
@@ -261,7 +299,103 @@ export function recentRecoTitles(userId: number, demandes = 5): string[] {
 }
 
 export function deleteJournal(userId: number, id: number) {
-  getDb().prepare("DELETE FROM journal WHERE id = ? AND user_id = ?").run(id, userId);
+  const d = getDb();
+  const old = d.prepare("SELECT titre FROM journal WHERE id = ? AND user_id = ?").get(id, userId) as { titre: string } | undefined;
+  if (!old) return;
+  sauvegardeAuto(userId, `Suppression de « ${old.titre} »`);
+  d.prepare("DELETE FROM journal WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+// ---------- Versions du journal (« Annuler ») ----------
+//
+// Avant chaque modification, on garde une copie complète du journal de la personne.
+// Plusieurs écritures rapprochées (un import, un retour rapide qui ajoute puis fusionne…)
+// ne font qu'une version : celle d'avant la première écriture.
+
+/** Durée pendant laquelle des écritures successives comptent comme une seule modification. */
+const FENETRE_MS = 5000;
+/** Versions gardées par personne. */
+export const VERSIONS_GARDEES = 30;
+const derniereVersion = new Map<number, number>();
+
+export interface VersionJournal {
+  id: number;
+  created_at: string;
+  raison: string;
+  nb: number;
+}
+
+function colonnesJournal(d: DatabaseSync): string[] {
+  return (d.prepare("PRAGMA table_info(journal)").all() as unknown as { name: string }[]).map((c) => c.name).filter((c) => c !== "user_id");
+}
+
+/**
+ * Enregistre une version du journal tel qu'il est maintenant.
+ * Sans `force`, ne fait rien si une version vient d'être prise (même modification).
+ * Ne crée pas de doublon si le journal n'a pas changé depuis la dernière version.
+ */
+export function sauvegarderJournal(userId: number, raison: string, force = false): number | null {
+  const maintenant = Date.now();
+  if (!force && maintenant - (derniereVersion.get(userId) ?? 0) < FENETRE_MS) return null;
+  derniereVersion.set(userId, maintenant);
+  const d = getDb();
+  const cols = colonnesJournal(d);
+  const rows = d.prepare(`SELECT ${cols.join(", ")} FROM journal WHERE user_id = ? ORDER BY id`).all(userId);
+  const contenu = JSON.stringify(rows);
+  const derniere = d.prepare("SELECT contenu FROM journal_versions WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(userId) as
+    | { contenu: string }
+    | undefined;
+  if (derniere?.contenu === contenu) return null;
+  const id = Number(
+    d.prepare("INSERT INTO journal_versions (user_id, raison, nb, contenu) VALUES (?, ?, ?, ?)").run(userId, raison.slice(0, 200), rows.length, contenu)
+      .lastInsertRowid,
+  );
+  d.prepare(
+    "DELETE FROM journal_versions WHERE user_id = ? AND id NOT IN (SELECT id FROM journal_versions WHERE user_id = ? ORDER BY id DESC LIMIT ?)",
+  ).run(userId, userId, VERSIONS_GARDEES);
+  return id;
+}
+
+const sauvegardeAuto = (userId: number, raison: string) => sauvegarderJournal(userId, raison);
+
+/** Les versions disponibles, la plus récente d'abord. */
+export function listVersions(userId: number): VersionJournal[] {
+  return getDb()
+    .prepare("SELECT id, created_at, raison, nb FROM journal_versions WHERE user_id = ? ORDER BY id DESC")
+    .all(userId) as unknown as VersionJournal[];
+}
+
+/**
+ * Remet le journal dans l'état d'une version. L'état actuel est d'abord gardé
+ * (« Avant retour en arrière ») : on peut donc toujours revenir sur un retour en arrière.
+ */
+export function restaurerVersion(userId: number, versionId: number): number | null {
+  const d = getDb();
+  const v = d.prepare("SELECT contenu, created_at FROM journal_versions WHERE id = ? AND user_id = ?").get(versionId, userId) as
+    | { contenu: string; created_at: string }
+    | undefined;
+  if (!v) return null;
+  const rows = JSON.parse(v.contenu) as Record<string, SQLInputValue>[];
+  sauvegarderJournal(userId, "Retour en arrière", true);
+  const cols = colonnesJournal(d);
+  d.exec("BEGIN");
+  try {
+    d.prepare("DELETE FROM journal WHERE user_id = ?").run(userId);
+    for (const r of rows) {
+      const presentes = cols.filter((c) => c in r);
+      d.prepare(`INSERT INTO journal (user_id, ${presentes.join(", ")}) VALUES (?, ${presentes.map(() => "?").join(", ")})`).run(
+        userId,
+        ...presentes.map((c) => r[c] ?? null),
+      );
+    }
+    d.exec("COMMIT");
+  } catch (err) {
+    d.exec("ROLLBACK");
+    throw err;
+  }
+  // La prochaine modification repart sur une nouvelle version.
+  derniereVersion.delete(userId);
+  return rows.length;
 }
 
 // ---------- Profil ----------

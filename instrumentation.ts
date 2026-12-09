@@ -7,4 +7,10 @@ export async function register() {
   } catch (err) {
     console.warn("[reset] Vérification au démarrage impossible :", err);
   }
+  try {
+    const { lancerSauvegardes } = await import("./lib/backup");
+    lancerSauvegardes();
+  } catch (err) {
+    console.warn("[sauvegarde] Démarrage impossible :", err);
+  }
 }

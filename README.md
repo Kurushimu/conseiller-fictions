@@ -19,6 +19,16 @@ Version de test : gratuite, sans pub, comptes sur invitation pour une dizaine d'
   d'une œuvre que tu es en train de lire ou de regarder (pas de spoiler).
   Si une reco est écartée, l'appli redemande une autre proposition.
 - **Limite par jour** et par personne (15 par défaut) pour protéger ton budget API.
+- **Annuler** : avant chaque modification du journal, une copie est gardée (30 versions par personne).
+  Bouton « ↩️ Annuler » en haut du Journal, et « Versions précédentes » pour revenir plus loin.
+- **Sauvegarde de la base** : une copie complète par jour dans `sauvegardes/` à côté de la base
+  (sur Railway : `/data/sauvegardes`, sur le volume), les 14 dernières sont gardées.
+- **« 👎 Pas pour moi »** sur une reco, avec une raison (pas le mood, trop lent, pas mon genre…) :
+  elle ne revient plus (« pas le mood » peut revenir après 60 jours) et le conseiller apprend de tes refus.
+- **Filtre plateformes** : case « seulement sur mes plateformes » sur l'écran Envie (films et séries).
+- **Lectures** : couverture, auteur et nombre de pages via [Open Library](https://openlibrary.org) (gratuit, sans clé).
+- **Journal** : filtres « 📦 Ma collection » et « 🎁 Idées cadeaux », et **liste d'envies partageable**
+  (un lien public, sans compte, qui ne montre que tes idées cadeaux ; révocable à tout moment).
 
 Sous le capot : Next.js, la base SQLite intégrée à Node (un simple fichier, rien à compiler), Claude Sonnet 5.5 via le SDK officiel
 d'Anthropic (avec cache des instructions et du journal pour réduire le coût), et TMDB pour les affiches
@@ -114,6 +124,13 @@ la commande de démarrage et la vérification de santé.
    partent d'un compte vide et sont invités à configurer leur profil de goûts.
 
 Chaque nouvelle version poussée sur GitHub est redéployée automatiquement.
+
+### Restaurer une sauvegarde complète de la base (cas grave)
+
+Pour une erreur sur un journal, le bouton « ↩️ Annuler » du Journal suffit. Si toute la base est abîmée :
+dans le service Railway, ouvre un shell sur le volume, remplace `/data/conseiller.db` par
+`/data/sauvegardes/conseiller-AAAA-MM-JJ.db` (supprime aussi `conseiller.db-wal` et `conseiller.db-shm`),
+puis redémarre le service.
 ---
 
 ## Bon à savoir

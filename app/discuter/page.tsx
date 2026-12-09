@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { debloquer, dicteeDisponible, dicter, lectureDisponible, parler, taire } from "@/lib/voix";
 import { ModeBadge, QuotaLigne, RecoCard } from "@/components/RecoCard";
 import { api } from "@/lib/client";
+import { lireFiltre } from "@/lib/filtrePlateformes";
 import { MOTIFS_ARRET, type MotifArret, type Profile, type RecommendResult } from "@/lib/types";
 
 interface Action {
@@ -182,7 +183,7 @@ export default function Discuter() {
     try {
       const r = await api<{ reponse: string; actions: Action[]; reco: RecommendResult | null; note: string | null }>("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ messages: suite.map(pourApi) }),
+        body: JSON.stringify({ messages: suite.map(pourApi), plateformes_seules: lireFiltre() }),
       });
       const rep: Message = { role: "assistant", content: r.reponse, actions: r.actions, reco: r.reco, note: r.note };
       setMessages([...suite, rep]);

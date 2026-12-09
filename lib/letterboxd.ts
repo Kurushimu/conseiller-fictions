@@ -2,7 +2,7 @@
 // 1. import de l'export de compte (ZIP ou CSV : watched, ratings, diary, watchlist) ;
 // 2. synchronisation par le flux RSS public du profil (letterboxd.com/<pseudo>/rss/),
 //    qui donne directement l'identifiant TMDB de chaque film.
-import { addJournal, getDb, listJournal } from "./db";
+import { addJournal, getDb, listJournal, sauvegarderJournal } from "./db";
 import { sameTitle } from "./guardrails";
 import { pseudoLetterboxd } from "./prefs";
 import { readZip } from "./zip";
@@ -152,6 +152,12 @@ export function importFilms(userId: number, films: FilmLb[]): { ajoutes: number;
   let ajoutes = 0;
   let completes = 0;
   let inchanges = 0;
+  // Une seule version « avant import », prise juste avant la première vraie modification.
+  let sauve = false;
+  const sauver = () => {
+    if (!sauve) sauvegarderJournal(userId, "Import Letterboxd", true);
+    sauve = true;
+  };
   for (const f of films) {
     const anneeDe = (t: string) => Number(t.match(/\b(19|20)\d{2}\b/)?.[0]) || null;
     const e =
@@ -173,6 +179,7 @@ export function importFilms(userId: number, films: FilmLb[]): { ajoutes: number;
         tmdb_id: f.tmdb_id,
         tmdb_media: f.tmdb_id ? ("movie" as const) : null,
       };
+      sauver();
       journal.push({ ...entree, id: addJournal(userId, entree) });
       ajoutes++;
       continue;
@@ -184,6 +191,7 @@ export function importFilms(userId: number, films: FilmLb[]): { ajoutes: number;
       inchanges++;
       continue;
     }
+    sauver();
     d.prepare("UPDATE journal SET statut = ?, note = ?, tmdb_id = ?, tmdb_media = COALESCE(tmdb_media, ?), updated_at = datetime('now') WHERE id = ?").run(
       statut,
       note,

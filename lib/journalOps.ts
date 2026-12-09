@@ -88,7 +88,7 @@ export const AVIS: Avis[] = ["aime", "moyen", "pas_aime"];
 export const cleSuivi = (r: { tmdb_id: number | null; tmdb_media: "movie" | "tv" | null; titre_vf: string }) =>
   r.tmdb_id && r.tmdb_media ? `${r.tmdb_media}:${r.tmdb_id}` : `t:${normalize(r.titre_vf)}`;
 
-export function marquerSuivi(userId: number, cle: string, etat: "vu" | "pas_encore") {
+export function marquerSuivi(userId: number, cle: string, etat: "vu" | "pas_encore" | "refuse") {
   getDb().prepare("INSERT OR REPLACE INTO reco_suivi (user_id, cle, etat) VALUES (?, ?, ?)").run(userId, cle, etat);
 }
 
