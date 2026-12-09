@@ -1,7 +1,7 @@
 // Recos refusées avec une raison : elles ne reviennent plus, et le conseiller en tire des leçons.
 import { getDb } from "./db";
 import { sameTitle } from "./guardrails";
-import { cleSuivi, marquerSuivi } from "./journalOps";
+import { cleSuivi, marquerSuivi, oublierSuivi } from "./journalOps";
 import { RAISONS_REFUS, type Categorie, type RaisonRefus, type Recommendation, type Refus } from "./types";
 
 /** « Pas le mood » n'est pas un rejet de l'œuvre : elle peut revenir après ce délai. */
@@ -29,6 +29,7 @@ export function enregistrerRefus(
   );
   // On ne lui demandera pas « Tu as regardé… ? » pour une reco refusée.
   marquerSuivi(userId, cle, "refuse");
+  return cle;
 }
 
 /** Les refus, du plus récent au plus ancien. */
@@ -49,6 +50,7 @@ export function listRefus(userId: number, max = 40): Refus[] {
 
 export function annulerRefus(userId: number, cle: string) {
   getDb().prepare("DELETE FROM reco_refus WHERE user_id = ? AND cle = ?").run(userId, cle);
+  oublierSuivi(userId, cle);
 }
 
 const ageJours = (createdAt: string, maintenant: number) => (maintenant - Date.parse(createdAt.replace(" ", "T") + "Z")) / 86400_000;

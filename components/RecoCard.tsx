@@ -42,7 +42,41 @@ export function categorieOf(r: Recommendation): "film" | "serie" | "livre" {
 }
 
 /** « Je l'ai vu » : 👍 / 😐 / 👎, une note si tu veux, une phrase si tu veux. */
-export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: string) => void }) {
+/** Une action déjà faite, avec de quoi la défaire (bouton « Annuler »). */
+export type Defaire = () => Promise<unknown>;
+
+/** Texte de confirmation + bouton « ↩️ Annuler » pour revenir sur le choix. */
+export function Fait({ texte, defaire, onDefait }: { texte: string; defaire?: Defaire | null; onDefait: () => void }) {
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  return (
+    <span className="row" style={{ gap: 8 }}>
+      <span className="muted">{texte}</span>
+      {defaire && (
+        <button
+          className="ghost"
+          style={{ padding: "4px 10px", fontSize: ".8rem" }}
+          disabled={envoi}
+          onClick={async () => {
+            setEnvoi(true);
+            try {
+              await defaire();
+              onDefait();
+            } catch (e) {
+              setErreur(e instanceof Error ? e.message : "Erreur");
+              setEnvoi(false);
+            }
+          }}
+        >
+          ↩️ Annuler
+        </button>
+      )}
+      {erreur && <span className="error">{erreur}</span>}
+    </span>
+  );
+}
+
+export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: string, defaire?: Defaire) => void }) {
   const cat = categorieOf(r);
   const [avis, setAvis] = useState<"aime" | "moyen" | "pas_aime" | null>(null);
   const [note, setNote] = useState("");
@@ -56,7 +90,7 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
     setErreur("");
     const n = note.trim() ? Number(note.replace(",", ".")) : null;
     try {
-      await api("/api/avis", {
+      const res = await api<{ annulation: unknown; cle: string }>("/api/avis", {
         method: "POST",
         body: JSON.stringify({
           reco: { titre_vf: r.titre_vf, annee: r.annee, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media },
@@ -66,7 +100,10 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
           phrase,
         }),
       });
-      onFini(`Noté dans ton journal ${avis === "aime" ? "👍" : avis === "moyen" ? "😐" : "👎"}${n !== null && !Number.isNaN(n) ? ` · ${n}/10` : ""}`);
+      onFini(
+        `Noté dans ton journal ${avis === "aime" ? "👍" : avis === "moyen" ? "😐" : "👎"}${n !== null && !Number.isNaN(n) ? ` · ${n}/10` : ""}`,
+        () => api("/api/journal/annuler", { method: "POST", body: JSON.stringify({ annulation: res.annulation, suivi: res.cle }) }),
+      );
     } catch (e) {
       setErreur(e instanceof Error ? e.message : "Erreur");
       setEnvoi(false);
@@ -118,7 +155,7 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
 }
 
 /** « Pas pour moi » : une raison (et une phrase si on veut), pour que Flair apprenne des refus. */
-function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => void; onFini: (texte: string) => void }) {
+function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => void; onFini: (texte: string, defaire: Defaire) => void }) {
   const [raison, setRaison] = useState<RaisonRefus | null>(null);
   const [phrase, setPhrase] = useState("");
   const [envoi, setEnvoi] = useState(false);
@@ -129,7 +166,7 @@ function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => v
     setEnvoi(true);
     setErreur("");
     try {
-      await api("/api/refus", {
+      const { cle } = await api<{ cle: string }>("/api/refus", {
         method: "POST",
         body: JSON.stringify({
           reco: { titre_vf: r.titre_vf, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media, sous_genres: r.sous_genres },
@@ -138,7 +175,9 @@ function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => v
           phrase: texte,
         }),
       });
-      onFini(`Écarté : ${RAISONS_REFUS[choix].toLowerCase()}. Flair s'en souviendra.`);
+      onFini(`Écarté : ${RAISONS_REFUS[choix].toLowerCase()}. Flair s'en souviendra.`, () =>
+        api("/api/refus", { method: "DELETE", body: JSON.stringify({ cle }) }),
+      );
     } catch (e) {
       setErreur(e instanceof Error ? e.message : "Erreur");
       setEnvoi(false);
@@ -180,12 +219,19 @@ function Refuser({ r, onDejaVu, onFini }: { r: Recommendation; onDejaVu: () => v
 
 export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
   const [saved, setSaved] = useState<string | null>(null);
+  const [defaire, setDefaire] = useState<Defaire | null>(null);
   const [avisOuvert, setAvisOuvert] = useState(false);
   const [refusOuvert, setRefusOuvert] = useState(false);
+  const fini = (texte: string, d?: Defaire) => {
+    setSaved(texte);
+    setDefaire(() => d ?? null);
+    setAvisOuvert(false);
+    setRefusOuvert(false);
+  };
   const cat = categorieOf(r);
 
   async function addToJournal(statut: string, cadeau = false) {
-    const ok = await api("/api/journal", {
+    const res = await api<{ id: number }>("/api/journal", {
       method: "POST",
       body: JSON.stringify({
         categorie: cat,
@@ -203,11 +249,9 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
         tmdb_media: r.tmdb_media,
         cadeau,
       }),
-    }).then(
-      () => true,
-      () => false,
-    );
-    setSaved(ok ? (cadeau ? "🎁 Ajouté à ta liste d'envies" : `Ajouté au journal : ${statut}`) : "Erreur d'enregistrement");
+    }).catch(() => null);
+    if (!res) return fini("Erreur d'enregistrement");
+    fini(cadeau ? "🎁 Ajouté à ta liste d'envies" : `Ajouté au journal : ${statut}`, () => api(`/api/journal/${res.id}`, { method: "DELETE" }));
   }
 
   const d = r.dispo;
@@ -272,7 +316,7 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
       </div>
       <div className="actions">
         {saved ? (
-          <span className="muted">{saved}</span>
+          <Fait texte={saved} defaire={defaire} onDefait={() => fini("")} />
         ) : (
           <>
             <button className="ghost" onClick={() => addToJournal("À voir / lire")}>
@@ -297,20 +341,11 @@ export function RecoCard({ r, mine }: { r: Recommendation; mine: string[] }) {
             setRefusOuvert(false);
             setAvisOuvert(true);
           }}
-          onFini={(t) => {
-            setSaved(t);
-            setRefusOuvert(false);
-          }}
+          onFini={fini}
         />
       )}
       {avisOuvert && !saved && (
-        <AvisRapide
-          r={r}
-          onFini={(t) => {
-            setSaved(t);
-            setAvisOuvert(false);
-          }}
-        />
+        <AvisRapide r={r} onFini={fini} />
       )}
     </div>
   );

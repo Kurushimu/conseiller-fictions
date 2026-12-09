@@ -25,6 +25,8 @@ Version de test : gratuite, sans pub, comptes sur invitation pour une dizaine d'
   (sur Railway : `/data/sauvegardes`, sur le volume), les 14 dernières sont gardées.
 - **« 👎 Pas pour moi »** sur une reco, avec une raison (pas le mood, trop lent, pas mon genre…) :
   elle ne revient plus (« pas le mood » peut revenir après 60 jours) et le conseiller apprend de tes refus.
+- **Retour en arrière partout** : « ↩️ Annuler » juste après un ajout, un avis, un refus ou une carte validée dans la discussion,
+  et « ↩️ Corriger mon choix précédent » dans le tri rapide et les duels (on remonte plusieurs réponses, sur 24 h).
 - **Filtre plateformes** : case « seulement sur mes plateformes » sur l'écran Envie (films et séries).
 - **Lectures** : couverture, auteur et nombre de pages via [Open Library](https://openlibrary.org) (gratuit, sans clé).
 - **Journal** : filtres « 📦 Ma collection » et « 🎁 Idées cadeaux », et **liste d'envies partageable**

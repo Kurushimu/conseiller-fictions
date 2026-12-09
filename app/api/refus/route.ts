@@ -26,7 +26,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Refus invalide." }, { status: 400 });
   }
   if (!["film", "serie", "livre"].includes(b.categorie as string)) return NextResponse.json({ error: "Catégorie invalide." }, { status: 400 });
-  enregistrerRefus(
+  const cle = enregistrerRefus(
     user.id,
     {
       titre_vf: r.titre_vf.trim(),
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
     b.raison as RaisonRefus,
     typeof b.phrase === "string" ? b.phrase : null,
   );
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, cle });
 }
 
 /** Retirer un refus (« finalement, si »). */

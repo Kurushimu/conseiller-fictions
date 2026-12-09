@@ -20,6 +20,7 @@ interface Etat {
   palier: number;
   prochainPalier: number;
   duelsPossibles: boolean;
+  peutCorriger?: boolean;
   tri: number;
   duels: number;
   prochain: Prochain;
@@ -207,6 +208,9 @@ export default function Affiner() {
 
   return (
     <>
+      <a href="/profil" className="muted" style={{ textDecoration: "none" }}>
+        ← Retour au profil
+      </a>
       <h1>Affiner mes goûts</h1>
       <p className="sub">
         Tri rapide : une affiche à la fois, aussi longtemps que tu veux. Duels : entre deux œuvres que tu as aimées. Tout va dans ton
@@ -252,6 +256,13 @@ export default function Affiner() {
 
       {p?.type === "tri" && <Tri key={p.id} p={p} occupe={occupe} onRepondre={repondre} />}
       {p?.type === "duel" && <Duel key={`d${p.id}`} p={p} occupe={occupe} onRepondre={repondre} />}
+      {etat?.peutCorriger && (
+        <div className="actions" style={{ marginTop: 0, justifyContent: "center" }}>
+          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, { method: "POST", body: JSON.stringify({ type: "corriger", mode }) })}>
+            ↩️ Corriger mon choix précédent
+          </button>
+        </div>
+      )}
       {!p && occupe && <p className="muted">Je prépare la suite (une vingtaine de secondes la première fois)…</p>}
       {!p && !occupe && mode === "duels" && !etat?.duelsPossibles && (
         <div className="card">Il faut au moins 4 œuvres vues et aimées pour les duels : fais un peu de tri rapide d&apos;abord.</div>

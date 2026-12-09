@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
-import { appliquerPatch } from "@/lib/journalOps";
+import { appliquerPatchAnnulable } from "@/lib/journalOps";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 import { STATUTS, type Categorie, type MotifArret, type Statut } from "@/lib/types";
 
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const categorie = a.categorie as Categorie;
   const titre = texte(a.titre, 300);
   if (!titre || !["film", "serie", "livre"].includes(categorie)) return NextResponse.json({ error: "Carte invalide." }, { status: 400 });
-  const res = appliquerPatch(
+  const res = appliquerPatchAnnulable(
     user.id,
     {
       categorie,

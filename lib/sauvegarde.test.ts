@@ -113,3 +113,33 @@ test("liste d'envies publique : seulement les idées cadeaux, lien révocable", 
   assert.equal(p.listeEnviesPublique(nouveau), null);
   assert.equal(p.listeEnviesPublique("../../etc"), null);
 });
+
+test("annuler un retour rapide : ajout supprimé, modification défaite, champs inconnus ignorés", async () => {
+  const db = await import("./db");
+  const ops = await import("./journalOps");
+  const uid = db.createUser("defaire", "x");
+  // Ajout
+  const a = ops.appliquerPatchAnnulable(uid, { categorie: "film", titre: "Moon", statut: "Vu", plu: "génial" });
+  assert.equal(a.annulation.ajout, true);
+  assert.ok(ops.annulerPatch(uid, ops.lireAnnulation(JSON.parse(JSON.stringify(a.annulation)))!));
+  assert.equal(db.listJournal(uid).length, 0);
+  // Modification
+  const id = db.addJournal(uid, { ...vide, categorie: "serie", titre: "The Expanse", statut: "En cours", progression: "Saison 1", plu: "Holden", possede: true, cadeau: true });
+  const m = ops.appliquerPatchAnnulable(uid, { categorie: "serie", titre: "The Expanse", statut: "Vu", note: 9, plu: "fin" });
+  assert.equal(db.listJournal(uid)[0].statut, "Vu");
+  const lue = ops.lireAnnulation({ ...JSON.parse(JSON.stringify(m.annulation)), pirate: 1 })!;
+  assert.ok(ops.annulerPatch(uid, lue));
+  const e = db.listJournal(uid)[0];
+  assert.equal(e.id, id);
+  assert.equal(e.statut, "En cours");
+  assert.equal(e.progression, "Saison 1");
+  assert.equal(e.note, null);
+  assert.equal(e.plu, "Holden");
+  assert.equal(e.possede, true);
+  assert.equal(e.cadeau, true);
+  // Entrée d'un autre compte : rien ne bouge.
+  const autre = db.createUser("defaire2", "x");
+  assert.equal(ops.annulerPatch(autre, lue), false);
+  assert.equal(ops.lireAnnulation({ id: 1, ajout: false, avant: { id: 2 } }), null, "id incohérent");
+  assert.equal(ops.lireAnnulation("n'importe quoi"), null);
+});

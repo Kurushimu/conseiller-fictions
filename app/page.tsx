@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AvisRapide, ModeBadge, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
+import { AvisRapide, Fait, ModeBadge, type Defaire, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
 import { api } from "@/lib/client";
 import { ecrireFiltre, lireFiltre } from "@/lib/filtrePlateformes";
 import { prefsRemplies } from "@/lib/prefs";
@@ -18,7 +18,13 @@ const RACCOURCIS = [
 function Rappels() {
   const [recos, setRecos] = useState<Recommendation[]>([]);
   const [ouvert, setOuvert] = useState<string | null>(null);
-  const [faits, setFaits] = useState<Record<string, string>>({});
+  const [faits, setFaits] = useState<Record<string, { texte: string; defaire?: Defaire }>>({});
+  const noter = (r: Recommendation, texte: string, defaire?: Defaire) => setFaits((f) => ({ ...f, [r.titre_vf]: { texte, defaire } }));
+  const oublier = (r: Recommendation) =>
+    setFaits((f) => {
+      const { [r.titre_vf]: _, ...reste } = f;
+      return reste;
+    });
 
   useEffect(() => {
     api<Recommendation[]>("/api/rappels").then(setRecos, () => {});
@@ -26,7 +32,7 @@ function Rappels() {
   if (!recos.length) return null;
 
   const pasEncore = (r: Recommendation) => {
-    setFaits((f) => ({ ...f, [r.titre_vf]: "D'accord, je ne te le redemande plus." }));
+    noter(r, "D'accord, je ne te le redemande plus.", () => api("/api/rappels", { method: "DELETE", body: JSON.stringify(r) }));
     api("/api/rappels", { method: "POST", body: JSON.stringify(r) }).catch(() => {});
   };
 
@@ -44,9 +50,18 @@ function Rappels() {
             </div>
           </div>
           {faits[r.titre_vf] ? (
-            <p className="muted">{faits[r.titre_vf]}</p>
+            <div style={{ marginTop: 6 }}>
+              <Fait
+                texte={faits[r.titre_vf].texte}
+                defaire={faits[r.titre_vf].defaire}
+                onDefait={() => {
+                  oublier(r);
+                  setOuvert(null);
+                }}
+              />
+            </div>
           ) : ouvert === r.titre_vf ? (
-            <AvisRapide r={r} onFini={(t) => setFaits((f) => ({ ...f, [r.titre_vf]: t }))} />
+            <AvisRapide r={r} onFini={(t, d) => noter(r, t, d)} />
           ) : (
             <div className="actions">
               <button className="ghost" onClick={() => setOuvert(r.titre_vf)}>
