@@ -45,16 +45,17 @@ export type JournalInput = Omit<JournalEntry, "id" | "tmdb_collection" | "tmdb_c
 export interface Prefs {
   /** Ce qui l'intéresse : films, séries, livres (plusieurs possibles). Vide = tout. Filtre l'affinage et les recos. */
   categories: Categorie[];
+  /** Sous-catégories cochées, « famille:type » (ex. « film:Animation ») ; aucune pour une famille = tous ses types. */
+  types: string[];
   aimes: string[]; // sous-genres aimés
   evites: string[]; // sous-genres à éviter
   references: string; // œuvres de référence, personnages marquants
-  formats: string[]; // formats préférés
   rythme: string; // binge, demi-binge, hebdo, indifférent
   refus: string; // ce qu'il refuse (ex. : pas d'animé japonais en série)
   letterboxd: string; // pseudo Letterboxd, pour synchroniser le flux public
 }
 
-export const PREFS_VIDES: Prefs = { categories: [], aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "", letterboxd: "" };
+export const PREFS_VIDES: Prefs = { categories: [], types: [], aimes: [], evites: [], references: "", rythme: "indifférent", refus: "", letterboxd: "" };
 
 export interface Profile {
   texte: string;

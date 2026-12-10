@@ -1,15 +1,16 @@
-// Œuvres de référence : la ligne remplie par « Affiner mes goûts » ne garde que les familles cochées.
+// Œuvres de référence : la ligne remplie par « Affiner mes goûts » ne garde que les familles et sous-catégories cochées.
 import { sameTitle } from "./guardrails";
-import { categoriesActives } from "./prefs";
+import { clesPermises, oeuvrePermise, TOUTES_CLES } from "./prefs";
 import type { JournalEntry, Prefs } from "./types";
 
 export const MARQUEUR_REFS = "Préférés (Affiner mes goûts) :";
 
-/** Retire de la ligne « Préférés » les titres du journal d'une famille décochée (le texte libre reste tel quel). */
-export function referencesFiltrees(prefs: Pick<Prefs, "references" | "categories">, journal: Pick<JournalEntry, "titre" | "categorie">[]): string {
-  const cats = categoriesActives(prefs);
-  if (cats.length === 3) return prefs.references;
-  const horsFamille = (t: string) => journal.some((e) => !cats.includes(e.categorie) && sameTitle(e.titre, t)) && !journal.some((e) => cats.includes(e.categorie) && sameTitle(e.titre, t));
+/** Retire de la ligne « Préférés » les titres du journal hors de ce qu'il a coché (le texte libre reste tel quel). */
+export function referencesFiltrees(prefs: Pick<Prefs, "references" | "categories" | "types">, journal: Pick<JournalEntry, "titre" | "categorie" | "type">[]): string {
+  const cles = clesPermises(prefs);
+  if (cles.length === TOUTES_CLES.length) return prefs.references;
+  const ok = (e: Pick<JournalEntry, "categorie" | "type">) => oeuvrePermise(cles, e.categorie, e.type);
+  const horsFamille = (t: string) => journal.some((e) => !ok(e) && sameTitle(e.titre, t)) && !journal.some((e) => ok(e) && sameTitle(e.titre, t));
   return prefs.references
     .split("\n")
     .flatMap((l) => {

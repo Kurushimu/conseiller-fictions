@@ -5,8 +5,8 @@ import Letterboxd from "@/components/Letterboxd";
 import SecuriteCompte from "@/components/SecuriteCompte";
 import { api } from "@/lib/client";
 import { PLATEFORMES } from "@/lib/platforms";
-import { CATEGORIES, categoriesActives, FORMATS_PAR_CAT, RYTHMES, SOUS_GENRES } from "@/lib/prefs";
-import type { Categorie, Prefs, Profile } from "@/lib/types";
+import { CATEGORIES, categoriesActives, cle, RYTHMES, SOUS_GENRES } from "@/lib/prefs";
+import { TYPES, type Categorie, type Prefs, type Profile } from "@/lib/types";
 
 type P = Profile & { username: string };
 
@@ -35,9 +35,10 @@ export default function Profil() {
   const basculeCat = (c: Categorie) => {
     const suite = cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c];
     if (!suite.length) return;
-    const permis = suite.flatMap((x) => FORMATS_PAR_CAT[x]);
-    setPrefs({ categories: suite.length === CATEGORIES.length ? [] : suite, formats: p.prefs.formats.filter((f) => permis.includes(f)) });
+    setPrefs({ categories: suite.length === CATEGORIES.length ? [] : suite, types: p.prefs.types.filter((k) => suite.includes(k.split(":")[0] as Categorie)) });
   };
+  // Sous-catégories d'une famille : aucune cochée = toutes.
+  const basculeType = (c: Categorie, t: string) => setPrefs({ types: bascule(p.prefs.types, cle(c, t)) });
   const etatGenre = (g: string) => (p.prefs.aimes.includes(g) ? "on" : p.prefs.evites.includes(g) ? "off" : "");
 
   async function save() {
@@ -60,7 +61,7 @@ export default function Profil() {
 
       <div className="card">
         <h2>1. Ce qui t&apos;intéresse</h2>
-        <p className="muted">Coche une ou plusieurs familles : le tri d&apos;affiches et les recos ne te proposeront que celles-là.</p>
+        <p className="muted">Coche une ou plusieurs familles, puis précise si tu veux (ex. : films d&apos;animation seulement). Le tri d&apos;affiches, les duels et les recos ne te proposeront que ça. Rien de coché = tout.</p>
         <div className="chips">
           {CATEGORIES.map((c) => (
             <button key={c.cat} className={`chip ${cats.includes(c.cat) ? "on" : ""}`} onClick={() => basculeCat(c.cat)} aria-pressed={cats.includes(c.cat)}>
@@ -69,6 +70,34 @@ export default function Profil() {
             </button>
           ))}
         </div>
+        {cats.map((c) => {
+          const choisis = TYPES[c].filter((t) => p.prefs.types.includes(cle(c, t)));
+          return (
+            <div key={c}>
+              <label>
+                {CATEGORIES.find((x) => x.cat === c)?.label.split(",")[0]} : lesquels ?{" "}
+                <span className="muted">{choisis.length === 0 || choisis.length === TYPES[c].length ? "(tous)" : ""}</span>
+              </label>
+              <div className="chips">
+                {TYPES[c].map((t) => (
+                  <button key={t} className={`chip ${choisis.includes(t) ? "on" : ""}`} onClick={() => basculeType(c, t)} aria-pressed={choisis.includes(t)}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              {c === "serie" && (
+                <>
+                  <label>Ton rythme pour les séries</label>
+                  <select value={p.prefs.rythme} onChange={(e) => setPrefs({ rythme: e.target.value })}>
+                    {RYTHMES.map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="card">
@@ -109,29 +138,7 @@ export default function Profil() {
       </div>
 
       <div className="card">
-        <h2>4. Les formats</h2>
-        <label>Ce que tu regardes ou lis volontiers</label>
-        <div className="chips">
-          {cats.flatMap((c) => FORMATS_PAR_CAT[c]).map((f) => (
-            <button key={f} className={`chip ${p.prefs.formats.includes(f) ? "on" : ""}`} onClick={() => setPrefs({ formats: bascule(p.prefs.formats, f) })}>
-              {f}
-            </button>
-          ))}
-        </div>
-        {cats.includes("serie") && (
-          <>
-            <label>Ton rythme pour les séries</label>
-            <select value={p.prefs.rythme} onChange={(e) => setPrefs({ rythme: e.target.value })}>
-              {RYTHMES.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-          </>
-        )}
-      </div>
-
-      <div className="card">
-        <h2>5. Ce que tu refuses</h2>
+        <h2>4. Ce que tu refuses</h2>
         <p className="muted">Ce que le conseiller ne doit jamais te proposer.</p>
         <textarea
           style={{ minHeight: 80 }}
@@ -143,7 +150,7 @@ export default function Profil() {
 
       {(cats.includes("film") || cats.includes("serie")) && (
         <div className="card">
-          <h2>6. Où et comment tu regardes</h2>
+          <h2>5. Où et comment tu regardes</h2>
           <label>Tes plateformes</label>
           <div className="chips">
             {PLATEFORMES.map((x) => (
@@ -164,7 +171,7 @@ export default function Profil() {
       {cats.includes("film") && <Letterboxd pseudo={p.prefs.letterboxd ?? ""} onPseudo={(letterboxd) => setPrefs({ letterboxd })} />}
 
       <details className="card">
-        <summary>{cats.includes("film") || cats.includes("serie") ? 7 : 6}. Notes libres (facultatif) : tout ce qui ne rentre pas dans les cases</summary>
+        <summary>{cats.includes("film") || cats.includes("serie") ? 6 : 5}. Notes libres (facultatif) : tout ce qui ne rentre pas dans les cases</summary>
         <textarea style={{ minHeight: 220, marginTop: 10 }} value={p.texte} onChange={(e) => setP({ ...p, texte: e.target.value })} />
       </details>
 

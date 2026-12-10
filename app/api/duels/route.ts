@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
 import { CHOIX_DUEL, corrigerDerniere, etat, MODES, PALIER, prochain, remplir, type Mode, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
+import { clesValides } from "@/lib/prefs";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
 /** Renvoie la prochaine question (en attend une si la file est vide) et prépare la suite en arrière-plan. */
-async function suite(userId: number, mode: Mode) {
-  if (!prochain(userId, mode)) await remplir(userId, mode);
-  remplir(userId, mode).catch((e) => console.error("Affiner (arrière-plan) :", e));
-  return { ...etat(userId), prochain: prochain(userId, mode) };
+async function suite(userId: number, mode: Mode, focus: string[]) {
+  if (!prochain(userId, mode, focus)) await remplir(userId, mode, focus);
+  remplir(userId, mode, focus).catch((e) => console.error("Affiner (arrière-plan) :", e));
+  return { ...etat(userId, focus), prochain: prochain(userId, mode, focus) };
 }
+/** Filtre temporaire de la session : « film:Animation,serie:Live action » (GET) ou liste (POST). */
+const focusDe = (v: unknown): string[] => clesValides(typeof v === "string" ? v.split(",") : v);
 const modeDe = (v: unknown): Mode => (MODES.includes(v as Mode) ? (v as Mode) : "melange");
 
 const sansCle = () =>
@@ -23,7 +26,8 @@ export async function GET(req: Request) {
   const manque = sansCle();
   if (manque) return manque;
   try {
-    return NextResponse.json(await suite(user.id, modeDe(new URL(req.url).searchParams.get("mode"))));
+    const q = new URL(req.url).searchParams;
+    return NextResponse.json(await suite(user.id, modeDe(q.get("mode")), focusDe(q.get("focus") ?? "")));
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: "Impossible de préparer la suite, réessaie." }, { status: 502 });
@@ -36,19 +40,20 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const manque = sansCle();
   if (manque) return manque;
-  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown; mode?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown; mode?: unknown; focus?: unknown };
   const mode = modeDe(b.mode);
+  const focus = focusDe(b.focus);
   try {
     if (b.type === "corriger") {
       // Annule la dernière réponse et la repose tout de suite.
       const repose = corrigerDerniere(user.id);
       if (!repose) return NextResponse.json({ error: "Rien à corriger (seulement les réponses des dernières 24 h)." }, { status: 400 });
-      remplir(user.id, mode).catch((e) => console.error("Affiner (arrière-plan) :", e));
-      return NextResponse.json({ ...etat(user.id), prochain: repose });
+      remplir(user.id, mode, focus).catch((e) => console.error("Affiner (arrière-plan) :", e));
+      return NextResponse.json({ ...etat(user.id, focus), prochain: repose });
     }
     if (b.type === "synthese") {
       if (etat(user.id).repondus < 10) return NextResponse.json({ error: "Réponds à au moins 10 questions d'abord." }, { status: 400 });
-      return NextResponse.json({ ...(await suite(user.id, mode)), resume: (await synthese(user.id)).resume });
+      return NextResponse.json({ ...(await suite(user.id, mode, focus)), resume: (await synthese(user.id)).resume });
     }
     const avant = etat(user.id).repondus;
     if (b.type === "tri" && typeof b.id === "number" && REPONSES_TRI.includes(b.reponse as ReponseTri)) {
@@ -62,7 +67,7 @@ export async function POST(req: Request) {
     // Chaque palier de 25 réponses franchi : le profil est mis à jour automatiquement.
     const palierFranchi = Math.floor(etat(user.id).repondus / PALIER) > Math.floor(avant / PALIER);
     const resume = palierFranchi ? (await synthese(user.id)).resume : null;
-    return NextResponse.json({ ...(await suite(user.id, mode)), resume });
+    return NextResponse.json({ ...(await suite(user.id, mode, focus)), resume });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: "Réponse enregistrée, mais la suite n'a pas pu être préparée. Réessaie." }, { status: 502 });

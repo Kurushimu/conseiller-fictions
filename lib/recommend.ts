@@ -5,7 +5,7 @@ import { z } from "zod";
 import { exclusionReason, sameTitle } from "./guardrails";
 import { renderUserContext, SYSTEM_ROLE } from "./prompt";
 import { findBook } from "./openlibrary";
-import { categoriesActives } from "./prefs";
+import { clesPermises, normaliserType, oeuvrePermise } from "./prefs";
 import { horsPlateformes } from "./platforms";
 import { refusBloquant } from "./refus";
 import { findTitle, movieCollection, watchProviders } from "./tmdb";
@@ -24,6 +24,9 @@ const CandidatSchema = z.object({
   auteur: z.string().nullable().describe("Lectures : auteur principal (ou scénariste). null pour un film ou une série."),
   annee: z.number().int().nullable(),
   format: z.string().describe("Ex. : Film, Série live, Série animée, Roman, Comics, Manga, Manhwa, BD"),
+  type: z
+    .enum(["Live action", "Animation", "Animation japonaise", "Animation américaine", "Dessin animé / autre animation", "Roman", "Comics", "Manga", "Manhwa", "BD franco-belge"])
+    .describe("Film : Live action ou Animation. Série : Live action, Animation japonaise, Animation américaine ou Dessin animé / autre animation. Livre : Roman, Comics, Manga, Manhwa ou BD franco-belge."),
   duree: z.string().describe("Ex. : 2h10, 3 saisons (24 épisodes de 50 min), 5 tomes"),
   sous_genres: z.array(z.string()),
   pourquoi: z.string(),
@@ -211,7 +214,7 @@ export async function recommend(
   let rappel: string | null = null;
 
   const filtre = filtreActif(profile, opts);
-  const permises = categoriesActives(profile.prefs);
+  const permises = clesPermises(profile.prefs);
   // Au plus 2 appels (3 avec le filtre plateformes, qui écarte davantage) : les suivants seulement si une case est vide.
   for (let essai = 0; essai < (filtre ? 3 : 2) && retenus.size < SLOTS.length; essai++) {
     const { data, usage: u, modele, fallback } = await askClaude(model, profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents, opts);
@@ -228,13 +231,13 @@ export async function recommend(
       question = data.question;
       // Rappel d'une œuvre de sa liste : seulement si elle y est vraiment, avec son titre du journal.
       const t = data.rappel_liste;
-      const e = t ? journal.find((j) => j.statut === "À voir / lire" && permises.includes(j.categorie) && (j.titre === t || sameTitle(j.titre, t))) : undefined;
+      const e = t ? journal.find((j) => j.statut === "À voir / lire" && oeuvrePermise(permises, j.categorie, j.type) && (j.titre === t || sameTitle(j.titre, t))) : undefined;
       rappel = e?.titre ?? null;
     }
 
     const candidats = data.candidats.filter((c) => {
       if (retenus.has(c.slot)) return false;
-      if (permises.includes(c.categorie)) return true;
+      if (oeuvrePermise(permises, c.categorie, normaliserType(c.categorie, c.type))) return true;
       exclus.push(`${c.titre_vf} — format non coché dans ton profil`);
       return false;
     });
