@@ -28,8 +28,8 @@ export default function Login() {
     const data = await res.json();
     setBusy(false);
     if (!res.ok) return setError(data.error ?? "Erreur");
-    if (data.code) return setAMontrer({ code: data.code, vers: mode === "signup" ? "/profil" : "/" });
-    window.location.href = mode === "signup" ? "/profil" : "/";
+    if (data.code) return setAMontrer({ code: data.code, vers: mode === "signup" ? "/bienvenue" : "/" });
+    window.location.href = mode === "signup" ? "/bienvenue" : "/";
   }
 
   const changer = (m: Mode) => {

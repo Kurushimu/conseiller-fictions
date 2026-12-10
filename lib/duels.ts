@@ -10,7 +10,7 @@ import { getDb, getProfile, listJournal, saveProfile } from "./db";
 import { sameTitle } from "./guardrails";
 import { annulerPatch, appliquerPatchAnnulable, type Annulation, type Patch } from "./journalOps";
 import { findBook } from "./openlibrary";
-import { clesPermises, decrirePerimetre, normaliserType, oeuvrePermise, SOUS_GENRES } from "./prefs";
+import { clesPermises, decrirePerimetre, normaliserType, noteSur10, oeuvrePermise, TOUS_SOUS_GENRES } from "./prefs";
 import { MARQUEUR_REFS } from "./references";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
@@ -361,8 +361,11 @@ export function remplir(userId: number, mode: Mode = "melange", focus: string[] 
 
 // ---------- Réponses ----------
 
-/** Enregistre une réponse de tri ; l'œuvre part dans le journal avec le bon statut. */
-export function repondreTri(userId: number, id: number, reponse: ReponseTri): boolean {
+/** Réponses « vu / lu » qui acceptent une note facultative en étoiles. */
+export const REPONSES_NOTABLES: ReponseTri[] = ["vu_aime", "vu_moyen", "vu_pas_aime"];
+
+/** Enregistre une réponse de tri ; l'œuvre part dans le journal avec le bon statut (et la note, s'il en a donné une). */
+export function repondreTri(userId: number, id: number, reponse: ReponseTri, etoiles: number | null = null): boolean {
   const l = db().prepare("SELECT id, axe, oeuvre, reponse FROM tri WHERE id = ? AND user_id = ?").get(id, userId) as unknown as LigneTri | undefined;
   if (!l || l.reponse) return false;
   db().prepare("UPDATE tri SET reponse = ?, repondu_at = datetime('now'), annulation = NULL WHERE id = ?").run(reponse, id);
@@ -370,10 +373,11 @@ export function repondreTri(userId: number, id: number, reponse: ReponseTri): bo
   const o = voeuvre(l.oeuvre);
   const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media, type: o.type ?? null };
   const fini = o.categorie === "livre" ? "Lu" : "Vu";
+  const note = etoiles !== null && REPONSES_NOTABLES.includes(reponse) ? noteSur10(etoiles) : undefined;
   const patchs: Record<Exclude<ReponseTri, "bof">, Patch> = {
-    vu_aime: { ...base, statut: fini, plu: "Aimé (tri rapide)" },
-    vu_moyen: { ...base, statut: fini, deplu: "Avis mitigé (tri rapide)" },
-    vu_pas_aime: { ...base, statut: fini, deplu: "Pas aimé (tri rapide)" },
+    vu_aime: { ...base, statut: fini, note, plu: "Aimé (tri rapide)" },
+    vu_moyen: { ...base, statut: fini, note, deplu: "Avis mitigé (tri rapide)" },
+    vu_pas_aime: { ...base, statut: fini, note, deplu: "Pas aimé (tri rapide)" },
     reprendre: { ...base, statut: "À reprendre", motif_arret: "decroche" },
     drop_decroche: { ...base, statut: "Abandonné", motif_arret: "decroche" },
     drop_pas_aime: { ...base, statut: "Abandonné", motif_arret: "pas_aime" },
@@ -435,7 +439,7 @@ export function corrigerDerniere(userId: number): Prochain {
 
 // ---------- Synthèse ----------
 
-const TOUS_GENRES = SOUS_GENRES.flatMap((g) => g.items);
+const TOUS_GENRES = TOUS_SOUS_GENRES;
 const SyntheseSchema = z.object({
   references: z.array(z.string()).describe("5 à 10 œuvres de référence, prises dans la liste fournie, de la plus importante à la moins importante"),
   aimes: z.array(z.string()).describe("sous-genres aimés, pris UNIQUEMENT dans la liste fournie"),
@@ -465,7 +469,8 @@ export async function synthese(userId: number): Promise<{ resume: string; usage:
     output_config: { effort: "medium", format: betaZodOutputFormat(SyntheseSchema) },
     system: `Tu analyses les réponses de « Affiner mes goûts » pour mettre à jour un profil.
 Sous-genres autorisés : ${TOUS_GENRES.join(", ")}.
-Ne retiens un sous-genre que s'il ressort nettement de plusieurs réponses. Profil actuel : aimés = ${profile.prefs.aimes.join(", ") || "aucun"} ; à éviter = ${profile.prefs.evites.join(", ") || "aucun"}.`,
+Sois précis : préfère le sous-genre le plus fin qui colle (ex. « Grimdark » ou « Progression fantasy » plutôt que « Fantasy épique » par défaut).
+Ne retiens un sous-genre que s'il ressort nettement de plusieurs réponses (notes en étoiles, aimé, pas aimé, tentant ou non, victoires en duel). Profil actuel : aimés = ${profile.prefs.aimes.join(", ") || "aucun"} ; à éviter = ${profile.prefs.evites.join(", ") || "aucun"}.${profile.prefs.retires.length ? ` Il a lui-même retiré ces sous-genres, ne les propose plus : ${profile.prefs.retires.join(", ")}.` : ""}`,
     messages: [
       {
         role: "user",
@@ -478,8 +483,10 @@ Ne retiens un sous-genre que s'il ressort nettement de plusieurs réponses. Prof
   if (!s) throw new Error("Synthèse incomplète, réessaie.");
 
   const prefs = { ...profile.prefs };
-  prefs.aimes = [...new Set([...prefs.aimes, ...s.aimes.filter((g) => TOUS_GENRES.includes(g))])];
-  prefs.evites = [...new Set([...prefs.evites, ...s.evites.filter((g) => TOUS_GENRES.includes(g) && !prefs.aimes.includes(g))])];
+  // Sans rien effacer, et sans remettre ce qu'il a retiré lui-même depuis son profil.
+  const permis = (g: string) => TOUS_GENRES.includes(g) && !prefs.retires.includes(g);
+  prefs.aimes = [...new Set([...prefs.aimes, ...s.aimes.filter((g) => permis(g) && !prefs.evites.includes(g))])];
+  prefs.evites = [...new Set([...prefs.evites, ...s.evites.filter((g) => permis(g) && !prefs.aimes.includes(g))])];
   const refs = s.references.filter((x) => candidats.some((e) => sameTitle(e.titre, x))).slice(0, 10);
   const retenues = refs.length ? refs : candidats.slice(0, 8).map((e) => e.titre);
   const autres = prefs.references.split("\n").filter((x) => x.trim() && !x.startsWith(MARQUEUR) && !x.startsWith("Préférés en duel :"));

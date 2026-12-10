@@ -79,7 +79,7 @@ export function Fait({ texte, defaire, onDefait }: { texte: string; defaire?: De
 export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: string, defaire?: Defaire) => void }) {
   const cat = categorieOf(r);
   const [avis, setAvis] = useState<"aime" | "moyen" | "pas_aime" | null>(null);
-  const [note, setNote] = useState("");
+  const [etoiles, setEtoiles] = useState(0); // 0 = pas de note
   const [phrase, setPhrase] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState("");
@@ -88,7 +88,8 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
     if (!avis) return;
     setEnvoi(true);
     setErreur("");
-    const n = note.trim() ? Number(note.replace(",", ".")) : null;
+    // Note facultative en étoiles (un tap), rangée sur 10 dans le journal.
+    const n = etoiles ? etoiles * 2 : null;
     try {
       const res = await api<{ annulation: unknown; cle: string }>("/api/avis", {
         method: "POST",
@@ -96,12 +97,12 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
           reco: { titre_vf: r.titre_vf, annee: r.annee, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media },
           categorie: cat,
           avis,
-          note: n !== null && !Number.isNaN(n) ? Math.min(10, Math.max(0, n)) : null,
+          note: n,
           phrase,
         }),
       });
       onFini(
-        `Noté dans ton journal ${avis === "aime" ? "👍" : avis === "moyen" ? "😐" : "👎"}${n !== null && !Number.isNaN(n) ? ` · ${n}/10` : ""}`,
+        `Noté dans ton journal ${avis === "aime" ? "👍" : avis === "moyen" ? "😐" : "👎"}${etoiles ? ` · ${"★".repeat(etoiles)}` : ""}`,
         () => api("/api/journal/annuler", { method: "POST", body: JSON.stringify({ annulation: res.annulation, suivi: res.cle }) }),
       );
     } catch (e) {
@@ -127,14 +128,18 @@ export function AvisRapide({ r, onFini }: { r: Recommendation; onFini: (texte: s
       </div>
       {avis && (
         <>
-          <div className="actions" style={{ alignItems: "center" }}>
-            <input
-              inputMode="decimal"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Note /10 (facultatif)"
-              style={{ width: 150 }}
-            />
+          <div className="row" style={{ gap: 2 }}>
+            <span className="muted" style={{ marginRight: 6 }}>Note (facultatif)</span>
+            {[1, 2, 3, 4, 5].map((k) => (
+              <button
+                key={k}
+                onClick={() => setEtoiles(etoiles === k ? 0 : k)}
+                aria-label={`${k} étoile${k > 1 ? "s" : ""} sur 5`}
+                style={{ background: "none", border: 0, padding: "2px 4px", fontSize: "1.6rem", lineHeight: 1, color: k <= etoiles ? "var(--accent)" : "var(--line)" }}
+              >
+                ★
+              </button>
+            ))}
           </div>
           <input
             value={phrase}
