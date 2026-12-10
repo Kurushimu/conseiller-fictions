@@ -5,6 +5,7 @@ import { z } from "zod";
 import { exclusionReason, sameTitle } from "./guardrails";
 import { renderUserContext, SYSTEM_ROLE } from "./prompt";
 import { findBook } from "./openlibrary";
+import { categoriesActives } from "./prefs";
 import { horsPlateformes } from "./platforms";
 import { refusBloquant } from "./refus";
 import { findTitle, movieCollection, watchProviders } from "./tmdb";
@@ -210,6 +211,7 @@ export async function recommend(
   let rappel: string | null = null;
 
   const filtre = filtreActif(profile, opts);
+  const permises = categoriesActives(profile.prefs);
   // Au plus 2 appels (3 avec le filtre plateformes, qui écarte davantage) : les suivants seulement si une case est vide.
   for (let essai = 0; essai < (filtre ? 3 : 2) && retenus.size < SLOTS.length; essai++) {
     const { data, usage: u, modele, fallback } = await askClaude(model, profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents, opts);
@@ -226,11 +228,16 @@ export async function recommend(
       question = data.question;
       // Rappel d'une œuvre de sa liste : seulement si elle y est vraiment, avec son titre du journal.
       const t = data.rappel_liste;
-      const e = t ? journal.find((j) => j.statut === "À voir / lire" && (j.titre === t || sameTitle(j.titre, t))) : undefined;
+      const e = t ? journal.find((j) => j.statut === "À voir / lire" && permises.includes(j.categorie) && (j.titre === t || sameTitle(j.titre, t))) : undefined;
       rappel = e?.titre ?? null;
     }
 
-    const candidats = data.candidats.filter((c) => !retenus.has(c.slot));
+    const candidats = data.candidats.filter((c) => {
+      if (retenus.has(c.slot)) return false;
+      if (permises.includes(c.categorie)) return true;
+      exclus.push(`${c.titre_vf} — format non coché dans ton profil`);
+      return false;
+    });
     const enrichis = await Promise.all(candidats.map(enrich));
     for (const r of enrichis) {
       if (retenus.has(r.slot)) continue;

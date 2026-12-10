@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { AvisRapide, Fait, ModeBadge, type Defaire, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
 import { api } from "@/lib/client";
 import { ecrireFiltre, lireFiltre } from "@/lib/filtrePlateformes";
-import { prefsRemplies } from "@/lib/prefs";
-import type { Profile, Recommendation, RecommendResult } from "@/lib/types";
+import { categoriesActives, prefsRemplies } from "@/lib/prefs";
+import type { Categorie, Profile, Recommendation, RecommendResult } from "@/lib/types";
 
 const RACCOURCIS = [
   "20 minutes", "Un film ce soir", "Une série à binger", "Un long projet", "Une lecture",
@@ -13,6 +13,9 @@ const RACCOURCIS = [
   "Seul", "Entre amis", "Avant de dormir",
   "Épique", "Chill", "Sombre", "Drôle", "Émouvant", "Tendu",
 ];
+
+/** Raccourcis propres à une famille : cachés s'il ne l'a pas cochée dans son profil. */
+const RACCOURCI_FAMILLE: Record<string, Categorie> = { "Un film ce soir": "film", "Une série à binger": "serie", "Une lecture": "livre" };
 
 /** À la visite suivante : « Tu as regardé… ? » pour les recos pas encore notées. */
 function Rappels() {
@@ -86,6 +89,8 @@ export default function Home() {
   const [aConfigurer, setAConfigurer] = useState(false);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [filtre, setFiltre] = useState(true);
+  const [cats, setCats] = useState<Categorie[]>(["film", "serie", "livre"]);
+  const ecrans = cats.includes("film") || cats.includes("serie");
 
   useEffect(() => {
     setFiltre(lireFiltre());
@@ -93,6 +98,7 @@ export default function Home() {
       (p) => {
         setMine(p.plateformes ?? []);
         setAConfigurer(!prefsRemplies(p.prefs));
+        setCats(categoriesActives(p.prefs));
       },
       () => {},
     );
@@ -108,7 +114,7 @@ export default function Home() {
     setError(null);
     setResult(null);
     try {
-      const r = await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie, plateformes_seules: filtre && mine.length > 0 }) });
+      const r = await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie, plateformes_seules: ecrans && filtre && mine.length > 0 }) });
       setResult(r);
       if (r.quota) setQuota(r.quota);
     } catch (e) {
@@ -134,13 +140,13 @@ export default function Home() {
         placeholder="Ex. : un film ce soir, épique, avec des personnages qui construisent un empire, pas trop long"
       />
       <div className="chips">
-        {RACCOURCIS.map((c) => (
+        {RACCOURCIS.filter((c) => !RACCOURCI_FAMILLE[c] || cats.includes(RACCOURCI_FAMILLE[c])).map((c) => (
           <button key={c} className={`chip ${envie.includes(c) ? "on" : ""}`} onClick={() => toggle(c)}>
             {c}
           </button>
         ))}
       </div>
-      {mine.length > 0 ? (
+      {!ecrans ? null : mine.length > 0 ? (
         <label className="row" style={{ color: "var(--text)", margin: "0 0 12px" }}>
           <input
             type="checkbox"
