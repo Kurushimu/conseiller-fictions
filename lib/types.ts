@@ -43,6 +43,8 @@ export type JournalInput = Omit<JournalEntry, "id" | "tmdb_collection" | "tmdb_c
 
 /** Profil de goûts guidé (écran « Configurer mon profil de goûts »). */
 export interface Prefs {
+  /** Ce qui l'intéresse : films, séries, livres (plusieurs possibles). Vide = tout. Filtre l'affinage et les recos. */
+  categories: Categorie[];
   aimes: string[]; // sous-genres aimés
   evites: string[]; // sous-genres à éviter
   references: string; // œuvres de référence, personnages marquants
@@ -52,7 +54,7 @@ export interface Prefs {
   letterboxd: string; // pseudo Letterboxd, pour synchroniser le flux public
 }
 
-export const PREFS_VIDES: Prefs = { aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "", letterboxd: "" };
+export const PREFS_VIDES: Prefs = { categories: [], aimes: [], evites: [], references: "", formats: [], rythme: "indifférent", refus: "", letterboxd: "" };
 
 export interface Profile {
   texte: string;

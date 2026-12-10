@@ -1,5 +1,5 @@
 // Choix proposés dans l'écran « Configurer mon profil de goûts ».
-import { PREFS_VIDES, type Prefs } from "./types";
+import { PREFS_VIDES, type Categorie, type Prefs } from "./types";
 
 export const SOUS_GENRES: { groupe: string; items: string[] }[] = [
   {
@@ -20,18 +20,26 @@ export const SOUS_GENRES: { groupe: string; items: string[] }[] = [
   },
 ];
 
-export const FORMATS = [
-  "Film",
-  "Série live",
-  "Série animée (hors Japon)",
-  "Animé japonais (série)",
-  "Film d'animation",
-  "Roman",
-  "Comics",
-  "Manga",
-  "Manhwa / webtoon",
-  "BD franco-belge",
+/** Les grandes familles qu'on peut cocher (au moins une ; rien de coché = tout). */
+export const CATEGORIES: { cat: Categorie; label: string; emoji: string }[] = [
+  { cat: "film", label: "Films", emoji: "🎬" },
+  { cat: "serie", label: "Séries", emoji: "📺" },
+  { cat: "livre", label: "Livres, BD, manga", emoji: "📚" },
 ];
+const TOUTES: Categorie[] = CATEGORIES.map((c) => c.cat);
+
+export const FORMATS_PAR_CAT: Record<Categorie, string[]> = {
+  film: ["Film", "Film d'animation"],
+  serie: ["Série live", "Série animée (hors Japon)", "Animé japonais (série)"],
+  livre: ["Roman", "Comics", "Manga", "Manhwa / webtoon", "BD franco-belge"],
+};
+export const FORMATS = TOUTES.flatMap((c) => FORMATS_PAR_CAT[c]);
+
+/** Les familles qui l'intéressent (toutes s'il n'a rien coché). */
+export const categoriesActives = (p: Pick<Prefs, "categories"> | null | undefined): Categorie[] =>
+  p?.categories?.length ? TOUTES.filter((c) => p.categories.includes(c)) : TOUTES;
+/** Vrai s'il n'a coché qu'une partie des familles. */
+export const categoriesRestreintes = (p: Pick<Prefs, "categories"> | null | undefined) => categoriesActives(p).length < TOUTES.length;
 
 export const RYTHMES = ["indifférent", "Binge (toute la série d'un coup)", "Demi-binge (2 à 3 épisodes par semaine)", "Hebdo (un épisode par semaine)"];
 
@@ -50,15 +58,19 @@ export function cleanPrefs(v: unknown): Prefs {
   if (!v || typeof v !== "object") return { ...PREFS_VIDES };
   const o = v as Record<string, unknown>;
   const aimes = liste(o.aimes);
+  const categories = TOUTES.filter((c) => liste(o.categories).includes(c));
+  // Les formats fins d'une famille décochée n'ont plus de sens : on les oublie.
+  const permis = new Set(categoriesActives({ categories }).flatMap((c) => FORMATS_PAR_CAT[c]));
   return {
+    categories: categories.length === TOUTES.length ? [] : categories,
     aimes,
     evites: liste(o.evites).filter((x) => !aimes.includes(x)),
     references: texte(o.references),
-    formats: liste(o.formats),
+    formats: liste(o.formats).filter((f) => permis.has(f) || !FORMATS.includes(f)),
     rythme: texte(o.rythme, 80) || "indifférent",
     refus: texte(o.refus),
     letterboxd: pseudoLetterboxd(o.letterboxd),
   };
 }
 
-export const prefsRemplies = (p: Prefs) => p.aimes.length + p.evites.length + p.formats.length > 0 || Boolean(p.references.trim() || p.refus.trim());
+export const prefsRemplies = (p: Prefs) => p.categories.length + p.aimes.length + p.evites.length + p.formats.length > 0 || Boolean(p.references.trim() || p.refus.trim());
