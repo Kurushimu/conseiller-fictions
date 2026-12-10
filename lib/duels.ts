@@ -11,6 +11,7 @@ import { sameTitle } from "./guardrails";
 import { annulerPatch, appliquerPatchAnnulable, type Annulation, type Patch } from "./journalOps";
 import { findBook } from "./openlibrary";
 import { categoriesActives, SOUS_GENRES } from "./prefs";
+import { MARQUEUR_REFS } from "./references";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
 import { findTitle, posterOf, tmdbConfigured } from "./tmdb";
@@ -429,13 +430,13 @@ const SyntheseSchema = z.object({
   evites: z.array(z.string()).describe("sous-genres à éviter, pris UNIQUEMENT dans la liste fournie"),
   resume: z.string().describe("2 phrases : ce que ses réponses révèlent de ses goûts"),
 });
-export const MARQUEUR = "Préférés (Affiner mes goûts) :";
+export const MARQUEUR = MARQUEUR_REFS;
 
 /** Résume tri + duels et met à jour le profil (références classées + sous-genres), sans rien effacer. */
 export async function synthese(userId: number): Promise<{ resume: string; usage: Usage }> {
   const profile = getProfile(userId);
   // Candidats aux références : œuvres aimées, classées par victoires en duel.
-  const pool = aimees(listJournal(userId), ["film", "serie", "livre"]);
+  const pool = aimees(listJournal(userId), cats(userId));
   const victoires = new Map<number, number>();
   for (const x of duels(userId)) {
     const a = voeuvre(x.a).journal_id ?? 0;

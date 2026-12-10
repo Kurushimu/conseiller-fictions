@@ -91,12 +91,15 @@ export default function Profil() {
 
       <div className="card">
         <h2>3. Tes œuvres de référence</h2>
-        <p className="muted">Films, séries, livres ou personnages qui t&apos;ont marqué, et pourquoi en quelques mots.</p>
+        <p className="muted">
+          {[...CATEGORIES.filter((c) => cats.includes(c.cat)).map((c) => c.label.split(",")[0].toLowerCase()), "personnages"].join(", ").replace(/^./, (x) => x.toUpperCase())} qui
+          t&apos;ont marqué, et pourquoi en quelques mots.
+        </p>
         <textarea
           style={{ minHeight: 110 }}
           value={p.prefs.references}
           onChange={(e) => setPrefs({ references: e.target.value })}
-          placeholder="Ex. : Le Seigneur des Anneaux, The Expanse ; j'aime les personnages qui construisent quelque chose"
+          placeholder={`Ex. : ${cats.includes("livre") && !cats.includes("film") ? "La Roue du Temps, Berserk" : "Le Seigneur des Anneaux, Dune"} ; j'aime les personnages qui construisent quelque chose`}
         />
         <div className="actions">
           <a href="/duels" className="chip on">
