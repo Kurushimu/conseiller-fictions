@@ -1,4 +1,5 @@
 import "server-only";
+import { categoriesActives, categoriesRestreintes } from "./prefs";
 import { sectionRefus } from "./refusTexte";
 import type { JournalEntry, Profile, Refus } from "./types";
 
@@ -57,7 +58,10 @@ export function renderUserContext(profile: Profile, journal: JournalEntry[], ref
   const p = profile.prefs;
   const out = ["# Son profil de goûts"];
   // Partie guidée : ce qu'il a coché lui-même, à respecter strictement.
+  const noms = { film: "films", serie: "séries", livre: "lectures (romans, comics, manga, manhwa, BD)" };
   const guide = [
+    categoriesRestreintes(p) &&
+      `- Ce qui l'intéresse : UNIQUEMENT ${categoriesActives(p).map((c) => noms[c]).join(" et ")}. Ne propose jamais un autre type d'œuvre, même si son envie semble l'appeler.`,
     p.aimes.length && `- Sous-genres aimés : ${p.aimes.join(", ")}`,
     p.evites.length && `- Sous-genres à éviter : ${p.evites.join(", ")}`,
     p.formats.length && `- Formats préférés : ${p.formats.join(", ")}`,

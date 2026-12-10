@@ -53,6 +53,7 @@ const GROS = { flex: "1 1 45%", padding: "14px 8px", fontSize: ".95rem" } as con
 function Tri({ p, occupe, onRepondre }: { p: Extract<Prochain, { type: "tri" }>; occupe: boolean; onRepondre: (r: string) => void }) {
   const [etape, setEtape] = useState<"" | "vu" | "partiel">("");
   const o = p.oeuvre;
+  const lu = o.categorie === "livre";
   return (
     <div className="card">
       <Affiche o={o} grand />
@@ -63,16 +64,16 @@ function Tri({ p, occupe, onRepondre }: { p: Extract<Prochain, { type: "tri" }>;
       {etape === "" && (
         <div className="actions">
           <button style={GROS} disabled={occupe} onClick={() => setEtape("vu")}>
-            ✅ Vu
+            ✅ {lu ? "Lu" : "Vu"}
           </button>
           <button style={GROS} disabled={occupe} onClick={() => setEtape("partiel")}>
-            ⏸️ Vu en partie
+            ⏸️ {lu ? "Lu en partie" : "Vu en partie"}
           </button>
           <button style={GROS} className="ghost" disabled={occupe} onClick={() => onRepondre("tente")}>
-            ✨ Pas vu, ça me tente
+            ✨ {lu ? "Pas lu" : "Pas vu"}, ça me tente
           </button>
           <button style={GROS} className="ghost" disabled={occupe} onClick={() => onRepondre("bof")}>
-            🙅 Pas vu, bof
+            🙅 {lu ? "Pas lu" : "Pas vu"}, bof
           </button>
         </div>
       )}
