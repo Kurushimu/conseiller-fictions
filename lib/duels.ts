@@ -9,7 +9,8 @@ import { z } from "zod";
 import { getDb, getProfile, listJournal, saveProfile } from "./db";
 import { sameTitle } from "./guardrails";
 import { annulerPatch, appliquerPatchAnnulable, type Annulation, type Patch } from "./journalOps";
-import { SOUS_GENRES } from "./prefs";
+import { findBook } from "./openlibrary";
+import { categoriesActives, SOUS_GENRES } from "./prefs";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
 import { findTitle, posterOf, tmdbConfigured } from "./tmdb";
@@ -89,8 +90,8 @@ const tris = (u: number) => db().prepare("SELECT id, axe, oeuvre, reponse FROM t
 const duels = (u: number) => db().prepare("SELECT id, axe, a, b, choix FROM duels WHERE user_id = ? ORDER BY id").all(u) as unknown as LigneDuel[];
 
 /** Œuvres vues et aimées : la matière des duels. */
-function aimees(journal: JournalEntry[]): JournalEntry[] {
-  return journal.filter((e) => (e.statut === "Vu" || e.statut === "Lu") && ((e.note ?? 0) >= 7 || (e.note === null && !!e.plu && !e.deplu)));
+function aimees(journal: JournalEntry[], cats: Categorie[]): JournalEntry[] {
+  return journal.filter((e) => cats.includes(e.categorie) && (e.statut === "Vu" || e.statut === "Lu") && ((e.note ?? 0) >= 7 || (e.note === null && !!e.plu && !e.deplu)));
 }
 
 export function etat(userId: number) {
@@ -107,18 +108,30 @@ export function etat(userId: number) {
     prochainPalier,
     tri: triFaits,
     duels: duelsFaits,
-    duelsPossibles: aimees(listJournal(userId)).length >= 4,
+    duelsPossibles: aimees(listJournal(userId), cats(userId)).length >= 4,
     peutCorriger: peutCorriger(userId),
   };
 }
 
 const voeuvre = (s: string) => JSON.parse(s) as Oeuvre;
+/** Les familles (films, séries, livres) qu'il a cochées dans son profil. */
+const cats = (userId: number) => categoriesActives(getProfile(userId).prefs);
+// Une affiche ou un duel préparé avant qu'il décoche une famille reste en base sans être montré.
+function trisEnAttente(userId: number) {
+  const c = cats(userId);
+  return tris(userId).filter((x) => !x.reponse && c.includes(voeuvre(x.oeuvre).categorie));
+}
+function duelsEnAttente(userId: number) {
+  const c = cats(userId);
+  return duels(userId).filter((x) => !x.choix && c.includes(voeuvre(x.a).categorie) && c.includes(voeuvre(x.b).categorie));
+}
 
 /** La prochaine question selon le mode (en mélange : un duel toutes les 4 réponses s'il y en a un de prêt). */
 export function prochain(userId: number, mode: Mode = "melange"): Prochain {
   const { repondus } = etat(userId);
-  const triEnAttente = tris(userId).find((x) => !x.reponse);
-  const duelEnAttente = duels(userId).find((x) => !x.choix);
+  // Une affiche ou un duel préparé avant qu'il décoche une famille attend sans être montré.
+  const [triEnAttente] = trisEnAttente(userId);
+  const [duelEnAttente] = duelsEnAttente(userId);
   const tourDuel = repondus % DUEL_TOUS_LES === DUEL_TOUS_LES - 1;
   const tri: Prochain = triEnAttente ? { type: "tri", id: triEnAttente.id, axe: triEnAttente.axe, oeuvre: voeuvre(triEnAttente.oeuvre) } : null;
   const duel: Prochain = duelEnAttente
@@ -180,28 +193,41 @@ function historique(userId: number): string {
   ].join("\n");
 }
 
-const ROLE = `Tu animes « Affiner mes goûts » pour un utilisateur (films, séries, animés).
+const ROLE = `Tu animes « Affiner mes goûts » pour un utilisateur (films, séries, animés, livres, BD, manga).
 Deux exercices :
-1. TRI : tu proposes des œuvres une par une ; il dit s'il les a vues (et s'il a aimé), vues en partie, ou pas vues (tentantes ou non).
+1. TRI : tu proposes des œuvres une par une ; il dit s'il les a vues ou lues (et s'il a aimé), en partie, ou pas (tentantes ou non).
 2. DUELS : entre deux œuvres qu'il a vues et aimées, il dit laquelle compte le plus pour lui.
 Pour le tri :
 - Œuvres assez connues pour qu'il ait de bonnes chances de les avoir vues, avec quelques pépites moins connues.
 - Chaque œuvre teste un axe que tu nommes en quelques mots (sous-genre, ton, rythme, époque, format, type de héros).
-- Pars de son profil, creuse là où ses réponses surprennent, explore les zones inconnues ; varie films, séries et animés.
+- Pars de son profil, creuse là où ses réponses surprennent, explore les zones inconnues ; respecte les familles d'œuvres demandées.
 - JAMAIS une œuvre de son journal ni une œuvre déjà triée. Titre français officiel, titre original, année.
 Pour les duels : oppose deux œuvres comparables (même registre ou même axe) pour départager ce qui le touche vraiment.`;
 
 const TriSchema = z.object({
   oeuvres: z.array(
-    z.object({ axe: z.string(), titre_vf: z.string(), titre_vo: z.string(), annee: z.number().int().nullable(), type: z.enum(["film", "serie"]) }),
+    z.object({
+      axe: z.string(),
+      titre_vf: z.string(),
+      titre_vo: z.string(),
+      annee: z.number().int().nullable(),
+      type: z.enum(["film", "serie", "livre"]),
+      auteur: z.string().nullable().describe("Livres : auteur principal. null pour un film ou une série."),
+    }),
   ),
 });
 const DuelsSchema = z.object({
   paires: z.array(z.object({ axe: z.string(), id_a: z.number().int(), id_b: z.number().int() })),
 });
 
+const NOMS_FAMILLES: Record<Categorie, string> = { film: "films", serie: "séries (live ou animées)", livre: "livres (romans, comics, manga, manhwa, BD)" };
+/** Ce qu'on demande à Haiku selon les familles cochées (champ "type" de chaque œuvre). */
+const consigneFamilles = (c: Categorie[]) =>
+  `Uniquement des ${c.map((x) => NOMS_FAMILLES[x]).join(", ")} : il ne s'intéresse pas au reste.${c.length > 1 ? " Varie entre ces familles." : ""}`;
+
 async function genererTri(userId: number): Promise<Usage> {
   const journal = listJournal(userId);
+  const c = cats(userId);
   const r = await getClient().beta.messages.parse({
     model: MODELE_DUELS,
     max_tokens: 6000,
@@ -210,7 +236,7 @@ async function genererTri(userId: number): Promise<Usage> {
       { type: "text", text: ROLE },
       { type: "text", text: renderUserContext(getProfile(userId), journal), cache_control: { type: "ephemeral" } },
     ],
-    messages: [{ role: "user", content: `${historique(userId)}\n\nPropose ${LOT_TRI} nouvelles œuvres à TRIER.` }],
+    messages: [{ role: "user", content: `${historique(userId)}\n\nPropose ${LOT_TRI} nouvelles œuvres à TRIER. ${consigneFamilles(c)}` }],
   });
   const usage = usageDe(r.usage);
   console.log(`[affiner] lot tri : ${usage.input} entrée, ${usage.output} sortie, ${usage.cout_usd.toFixed(4)} $`);
@@ -225,6 +251,12 @@ async function genererTri(userId: number): Promise<Usage> {
   const insert = db().prepare("INSERT INTO tri (user_id, axe, oeuvre) VALUES (?, ?, ?)");
   const trouvees = await Promise.all(
     r.parsed_output.oeuvres.map(async (x) => {
+      if (!c.includes(x.type)) return null;
+      if (x.type === "livre") {
+        const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media: null, categorie: "livre", tmdb_id: null, poster: null };
+        const f = await findBook([x.titre_vo, x.titre_vf], x.auteur).catch(() => null);
+        return { axe: x.axe, o: f?.couverture ? { ...base, poster: f.couverture } : base };
+      }
       const media = x.type === "film" ? "movie" : "tv";
       const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media, categorie: x.type, tmdb_id: null, poster: null };
       if (!tmdbConfigured()) return { axe: x.axe, o: base };
@@ -246,7 +278,7 @@ async function genererTri(userId: number): Promise<Usage> {
 const paireCle = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 async function genererDuels(userId: number): Promise<Usage> {
-  const pool = aimees(listJournal(userId));
+  const pool = aimees(listJournal(userId), cats(userId));
   if (pool.length < 4) return ZERO;
   const jouees = new Set(
     duels(userId).flatMap((x) => {
@@ -303,10 +335,10 @@ export function remplir(userId: number, mode: Mode = "melange"): Promise<Usage> 
     let u = ZERO;
     // Tri : jusqu'à 3 lots si Haiku repropose des œuvres déjà connues (elles sont écartées).
     if (mode !== "duels") {
-      for (let i = 0; i < 3 && tris(userId).filter((x) => !x.reponse).length < 3; i++) u = ajoute(u, await genererTri(userId));
+      for (let i = 0; i < 3 && trisEnAttente(userId).length < 3; i++) u = ajoute(u, await genererTri(userId));
     }
-    if (mode !== "tri" && !duels(userId).some((x) => !x.choix) && aimees(listJournal(userId)).length >= 4) {
-      for (let i = 0; i < 2 && !duels(userId).some((x) => !x.choix); i++) u = ajoute(u, await genererDuels(userId));
+    if (mode !== "tri" && !duelsEnAttente(userId).length && aimees(listJournal(userId), cats(userId)).length >= 4) {
+      for (let i = 0; i < 2 && !duelsEnAttente(userId).length; i++) u = ajoute(u, await genererDuels(userId));
     }
     return u;
   })().finally(() => enCours.delete(userId));
@@ -324,10 +356,11 @@ export function repondreTri(userId: number, id: number, reponse: ReponseTri): bo
   if (reponse === "bof") return true;
   const o = voeuvre(l.oeuvre);
   const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media };
+  const fini = o.categorie === "livre" ? "Lu" : "Vu";
   const patchs: Record<Exclude<ReponseTri, "bof">, Patch> = {
-    vu_aime: { ...base, statut: "Vu", plu: "Aimé (tri rapide)" },
-    vu_moyen: { ...base, statut: "Vu", deplu: "Avis mitigé (tri rapide)" },
-    vu_pas_aime: { ...base, statut: "Vu", deplu: "Pas aimé (tri rapide)" },
+    vu_aime: { ...base, statut: fini, plu: "Aimé (tri rapide)" },
+    vu_moyen: { ...base, statut: fini, deplu: "Avis mitigé (tri rapide)" },
+    vu_pas_aime: { ...base, statut: fini, deplu: "Pas aimé (tri rapide)" },
     reprendre: { ...base, statut: "À reprendre", motif_arret: "decroche" },
     drop_decroche: { ...base, statut: "Abandonné", motif_arret: "decroche" },
     drop_pas_aime: { ...base, statut: "Abandonné", motif_arret: "pas_aime" },
@@ -402,7 +435,7 @@ export const MARQUEUR = "Préférés (Affiner mes goûts) :";
 export async function synthese(userId: number): Promise<{ resume: string; usage: Usage }> {
   const profile = getProfile(userId);
   // Candidats aux références : œuvres aimées, classées par victoires en duel.
-  const pool = aimees(listJournal(userId));
+  const pool = aimees(listJournal(userId), ["film", "serie", "livre"]);
   const victoires = new Map<number, number>();
   for (const x of duels(userId)) {
     const a = voeuvre(x.a).journal_id ?? 0;
