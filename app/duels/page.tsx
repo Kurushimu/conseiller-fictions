@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Nettoyage from "@/components/Nettoyage";
+import { api } from "@/lib/client";
+import { CATEGORIES, clesPermises } from "@/lib/prefs";
+import type { Profile } from "@/lib/types";
 
 interface Oeuvre {
   titre: string;
@@ -9,6 +12,7 @@ interface Oeuvre {
   annee: number | null;
   media: "movie" | "tv" | null;
   categorie: "film" | "serie" | "livre";
+  type?: string | null;
   poster: string | null;
 }
 type Prochain =
@@ -27,15 +31,17 @@ interface Etat {
   resume?: string | null;
 }
 
-async function appel(mode: string, init?: RequestInit): Promise<Etat> {
-  const res = await fetch(`/api/duels?mode=${mode}`, { ...init, headers: { "content-type": "application/json" } });
+async function appel(mode: string, focus: string[], init?: RequestInit): Promise<Etat> {
+  const body = init?.body ? JSON.stringify({ ...JSON.parse(String(init.body)), focus }) : undefined;
+  const q = new URLSearchParams({ mode, focus: focus.join(",") });
+  const res = await fetch(`/api/duels?${q}`, { ...init, body, headers: { "content-type": "application/json" } });
   if (res.status === 401) window.location.href = "/login";
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? "Erreur");
   return data;
 }
 
-const nature = (o: Oeuvre) => (o.categorie === "film" ? "Film" : o.categorie === "serie" ? "Série" : "Livre");
+const nature = (o: Oeuvre) => [o.categorie === "film" ? "Film" : o.categorie === "serie" ? "Série" : "Livre", o.type].filter(Boolean).join(", ");
 
 function Affiche({ o, grand }: { o: Oeuvre; grand?: boolean }) {
   return o.poster ? (
@@ -166,12 +172,15 @@ export default function Affiner() {
   const [erreur, setErreur] = useState("");
   const [resume, setResume] = useState("");
   const [mode, setMode] = useState<Mode | null>(null);
+  // Filtre temporaire (cette session seulement) : ne touche pas au profil.
+  const [permis, setPermis] = useState<string[]>([]);
+  const [focus, setFocus] = useState<string[]>([]);
 
-  const charger = useCallback(async (m: Mode, init?: RequestInit) => {
+  const charger = useCallback(async (m: Mode, f: string[], init?: RequestInit) => {
     setOccupe(true);
     setErreur("");
     try {
-      const e = await appel(m, init);
+      const e = await appel(m, f, init);
       setEtat(e);
       if (e.resume) setResume(e.resume);
     } catch (e) {
@@ -183,22 +192,33 @@ export default function Affiner() {
 
   useEffect(() => {
     const m = (localStorage.getItem("affiner-mode") as Mode | null) ?? "tri";
+    const f = (sessionStorage.getItem("affiner-focus") ?? "").split(",").filter(Boolean);
     setMode(m);
-    charger(m);
+    setFocus(f);
+    charger(m, f);
+    api<Profile>("/api/profile").then((p) => setPermis(clesPermises(p.prefs)), () => {});
   }, [charger]);
+
+  const basculeFocus = (k: string) => {
+    const f = focus.includes(k) ? focus.filter((x) => x !== k) : [...focus, k];
+    setFocus(f);
+    sessionStorage.setItem("affiner-focus", f.join(","));
+    setEtat((e) => (e ? { ...e, prochain: null } : e));
+    if (mode) charger(mode, f);
+  };
 
   const choisirMode = (m: Mode) => {
     setMode(m);
     localStorage.setItem("affiner-mode", m);
     setEtat((e) => (e ? { ...e, prochain: null } : e));
-    charger(m);
+    charger(m, focus);
   };
 
   const p = etat?.prochain ?? null;
   const repondre = (valeur: string) =>
     p &&
     mode &&
-    charger(mode, {
+    charger(mode, focus, {
       method: "POST",
       body: JSON.stringify(p.type === "tri" ? { type: "tri", id: p.id, reponse: valeur, mode } : { type: "duel", id: p.id, choix: valeur, mode }),
     });
@@ -225,6 +245,29 @@ export default function Affiner() {
           </button>
         ))}
       </div>
+
+      {permis.length > 1 && (
+        <details className="card" open={focus.length > 0}>
+          <summary>🎯 Juste pour cette session : {focus.length ? `${focus.length} filtre${focus.length > 1 ? "s" : ""}` : "tout ce que ton profil permet"}</summary>
+          <p className="muted">Restreins le tri et les duels le temps de la session. Ton profil ne change pas.</p>
+          {CATEGORIES.filter((c) => permis.some((k) => k.startsWith(`${c.cat}:`))).map((c) => (
+            <div key={c.cat}>
+              <label>
+                {c.emoji} {c.label.split(",")[0]}
+              </label>
+              <div className="chips">
+                {permis
+                  .filter((k) => k.startsWith(`${c.cat}:`))
+                  .map((k) => (
+                    <button key={k} className={`chip ${focus.includes(k) ? "on" : ""}`} onClick={() => basculeFocus(k)} disabled={occupe}>
+                      {k.slice(c.cat.length + 1)}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
 
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: ".85rem" }}>
@@ -259,7 +302,7 @@ export default function Affiner() {
       {p?.type === "duel" && <Duel key={`d${p.id}`} p={p} occupe={occupe} onRepondre={repondre} />}
       {etat?.peutCorriger && (
         <div className="actions" style={{ marginTop: 0, justifyContent: "center" }}>
-          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, { method: "POST", body: JSON.stringify({ type: "corriger", mode }) })}>
+          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, focus, { method: "POST", body: JSON.stringify({ type: "corriger", mode }) })}>
             ↩️ Corriger mon choix précédent
           </button>
         </div>
@@ -270,13 +313,13 @@ export default function Affiner() {
       )}
       {!p && !occupe && etat && !(mode === "duels" && !etat.duelsPossibles) && (
         <div className="actions">
-          <button onClick={() => mode && charger(mode)}>Réessayer</button>
+          <button onClick={() => mode && charger(mode, focus)}>Réessayer</button>
         </div>
       )}
 
       {n >= 10 && !resume && (
         <div className="actions">
-          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, { method: "POST", body: JSON.stringify({ type: "synthese", mode }) })}>
+          <button className="ghost" disabled={occupe || !mode} onClick={() => mode && charger(mode, focus, { method: "POST", body: JSON.stringify({ type: "synthese", mode }) })}>
             Mettre mon profil à jour maintenant
           </button>
         </div>

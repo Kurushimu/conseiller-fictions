@@ -10,7 +10,7 @@ import { getDb, getProfile, listJournal, saveProfile } from "./db";
 import { sameTitle } from "./guardrails";
 import { annulerPatch, appliquerPatchAnnulable, type Annulation, type Patch } from "./journalOps";
 import { findBook } from "./openlibrary";
-import { categoriesActives, SOUS_GENRES } from "./prefs";
+import { clesPermises, decrirePerimetre, normaliserType, oeuvrePermise, SOUS_GENRES } from "./prefs";
 import { MARQUEUR_REFS } from "./references";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
@@ -32,6 +32,8 @@ export interface Oeuvre {
   tmdb_id: number | null;
   poster: string | null;
   journal_id?: number | null; // duels : l'entrée du journal
+  /** Sous-catégorie (Live action, Animation, Manga…) ; absente sur les anciennes affiches. */
+  type?: string | null;
 }
 
 export type ReponseTri = "vu_aime" | "vu_moyen" | "vu_pas_aime" | "reprendre" | "drop_decroche" | "drop_pas_aime" | "tente" | "bof";
@@ -91,11 +93,11 @@ const tris = (u: number) => db().prepare("SELECT id, axe, oeuvre, reponse FROM t
 const duels = (u: number) => db().prepare("SELECT id, axe, a, b, choix FROM duels WHERE user_id = ? ORDER BY id").all(u) as unknown as LigneDuel[];
 
 /** Œuvres vues et aimées : la matière des duels. */
-function aimees(journal: JournalEntry[], cats: Categorie[]): JournalEntry[] {
-  return journal.filter((e) => cats.includes(e.categorie) && (e.statut === "Vu" || e.statut === "Lu") && ((e.note ?? 0) >= 7 || (e.note === null && !!e.plu && !e.deplu)));
+function aimees(journal: JournalEntry[], permis: string[]): JournalEntry[] {
+  return journal.filter((e) => oeuvrePermise(permis, e.categorie, e.type) && (e.statut === "Vu" || e.statut === "Lu") && ((e.note ?? 0) >= 7 || (e.note === null && !!e.plu && !e.deplu)));
 }
 
-export function etat(userId: number) {
+export function etat(userId: number, focus: string[] = []) {
   const t = tris(userId);
   const d = duels(userId);
   const triFaits = t.filter((x) => x.reponse).length;
@@ -109,30 +111,31 @@ export function etat(userId: number) {
     prochainPalier,
     tri: triFaits,
     duels: duelsFaits,
-    duelsPossibles: aimees(listJournal(userId), cats(userId)).length >= 4,
+    duelsPossibles: aimees(listJournal(userId), perim(userId, focus)).length >= 4,
     peutCorriger: peutCorriger(userId),
   };
 }
 
 const voeuvre = (s: string) => JSON.parse(s) as Oeuvre;
-/** Les familles (films, séries, livres) qu'il a cochées dans son profil. */
-const cats = (userId: number) => categoriesActives(getProfile(userId).prefs);
+/** Ce qu'il a coché dans son profil (« famille:type »), resserré par le filtre temporaire de la session. */
+const perim = (userId: number, focus: string[] = []) => clesPermises(getProfile(userId).prefs, focus);
+const permiseO = (permis: string[], o: Oeuvre) => oeuvrePermise(permis, o.categorie, o.type ?? null);
 // Une affiche ou un duel préparé avant qu'il décoche une famille reste en base sans être montré.
-function trisEnAttente(userId: number) {
-  const c = cats(userId);
-  return tris(userId).filter((x) => !x.reponse && c.includes(voeuvre(x.oeuvre).categorie));
+function trisEnAttente(userId: number, focus: string[] = []) {
+  const permis = perim(userId, focus);
+  return tris(userId).filter((x) => !x.reponse && permiseO(permis, voeuvre(x.oeuvre)));
 }
-function duelsEnAttente(userId: number) {
-  const c = cats(userId);
-  return duels(userId).filter((x) => !x.choix && c.includes(voeuvre(x.a).categorie) && c.includes(voeuvre(x.b).categorie));
+function duelsEnAttente(userId: number, focus: string[] = []) {
+  const permis = perim(userId, focus);
+  return duels(userId).filter((x) => !x.choix && permiseO(permis, voeuvre(x.a)) && permiseO(permis, voeuvre(x.b)));
 }
 
 /** La prochaine question selon le mode (en mélange : un duel toutes les 4 réponses s'il y en a un de prêt). */
-export function prochain(userId: number, mode: Mode = "melange"): Prochain {
-  const { repondus } = etat(userId);
+export function prochain(userId: number, mode: Mode = "melange", focus: string[] = []): Prochain {
+  const { repondus } = etat(userId, focus);
   // Une affiche ou un duel préparé avant qu'il décoche une famille attend sans être montré.
-  const [triEnAttente] = trisEnAttente(userId);
-  const [duelEnAttente] = duelsEnAttente(userId);
+  const [triEnAttente] = trisEnAttente(userId, focus);
+  const [duelEnAttente] = duelsEnAttente(userId, focus);
   const tourDuel = repondus % DUEL_TOUS_LES === DUEL_TOUS_LES - 1;
   const tri: Prochain = triEnAttente ? { type: "tri", id: triEnAttente.id, axe: triEnAttente.axe, oeuvre: voeuvre(triEnAttente.oeuvre) } : null;
   const duel: Prochain = duelEnAttente
@@ -213,6 +216,9 @@ const TriSchema = z.object({
       titre_vo: z.string(),
       annee: z.number().int().nullable(),
       type: z.enum(["film", "serie", "livre"]),
+      sous_type: z
+        .string()
+        .describe("Film : Live action ou Animation. Série : Live action, Animation japonaise, Animation américaine ou Dessin animé / autre animation. Livre : Roman, Comics, Manga, Manhwa ou BD franco-belge."),
       auteur: z.string().nullable().describe("Livres : auteur principal. null pour un film ou une série."),
     }),
   ),
@@ -221,14 +227,17 @@ const DuelsSchema = z.object({
   paires: z.array(z.object({ axe: z.string(), id_a: z.number().int(), id_b: z.number().int() })),
 });
 
-const NOMS_FAMILLES: Record<Categorie, string> = { film: "films", serie: "séries (live ou animées)", livre: "livres (romans, comics, manga, manhwa, BD)" };
-/** Ce qu'on demande à Haiku selon les familles cochées (champ "type" de chaque œuvre). */
-const consigneFamilles = (c: Categorie[]) =>
-  `Uniquement des ${c.map((x) => NOMS_FAMILLES[x]).join(", ")} : il ne s'intéresse pas au reste.${c.length > 1 ? " Varie entre ces familles." : ""}`;
+/** Ce qu'on demande à Haiku selon ce qu'il a coché (champs "type" et "sous_type" de chaque œuvre). */
+function consignePerimetre(permis: string[]): string {
+  const d = decrirePerimetre(permis);
+  if (!d) return "Varie films, séries et lectures.";
+  const familles = new Set(permis.map((k) => k.split(":")[0]));
+  return `Uniquement des ${d} : il ne s'intéresse pas au reste.${familles.size > 1 || permis.length > 1 ? " Varie à l'intérieur de ce périmètre." : ""}`;
+}
 
-async function genererTri(userId: number): Promise<Usage> {
+async function genererTri(userId: number, focus: string[]): Promise<Usage> {
   const journal = listJournal(userId);
-  const c = cats(userId);
+  const permis = perim(userId, focus);
   const r = await getClient().beta.messages.parse({
     model: MODELE_DUELS,
     max_tokens: 6000,
@@ -237,7 +246,7 @@ async function genererTri(userId: number): Promise<Usage> {
       { type: "text", text: ROLE },
       { type: "text", text: renderUserContext(getProfile(userId), journal), cache_control: { type: "ephemeral" } },
     ],
-    messages: [{ role: "user", content: `${historique(userId)}\n\nPropose ${LOT_TRI} nouvelles œuvres à TRIER. ${consigneFamilles(c)}` }],
+    messages: [{ role: "user", content: `${historique(userId)}\n\nPropose ${LOT_TRI} nouvelles œuvres à TRIER. ${consignePerimetre(permis)}` }],
   });
   const usage = usageDe(r.usage);
   console.log(`[affiner] lot tri : ${usage.input} entrée, ${usage.output} sortie, ${usage.cout_usd.toFixed(4)} $`);
@@ -252,14 +261,15 @@ async function genererTri(userId: number): Promise<Usage> {
   const insert = db().prepare("INSERT INTO tri (user_id, axe, oeuvre) VALUES (?, ?, ?)");
   const trouvees = await Promise.all(
     r.parsed_output.oeuvres.map(async (x) => {
-      if (!c.includes(x.type)) return null;
+      const type = normaliserType(x.type, x.sous_type);
+      if (!oeuvrePermise(permis, x.type, type)) return null;
       if (x.type === "livre") {
-        const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media: null, categorie: "livre", tmdb_id: null, poster: null };
+        const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media: null, categorie: "livre", type, tmdb_id: null, poster: null };
         const f = await findBook([x.titre_vo, x.titre_vf], x.auteur).catch(() => null);
         return { axe: x.axe, o: f?.couverture ? { ...base, poster: f.couverture } : base };
       }
       const media = x.type === "film" ? "movie" : "tv";
-      const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media, categorie: x.type, tmdb_id: null, poster: null };
+      const base: Oeuvre = { titre: x.titre_vf || x.titre_vo, titre_vo: x.titre_vo, annee: x.annee, media, categorie: x.type, type, tmdb_id: null, poster: null };
       if (!tmdbConfigured()) return { axe: x.axe, o: base };
       const m = await findTitle(media, [x.titre_vo, x.titre_vf], x.annee).catch(() => null);
       return m ? { axe: x.axe, o: { ...base, tmdb_id: m.id, poster: m.poster, titre: m.titre || base.titre, annee: m.annee ?? base.annee } } : null;
@@ -278,8 +288,8 @@ async function genererTri(userId: number): Promise<Usage> {
 
 const paireCle = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
-async function genererDuels(userId: number): Promise<Usage> {
-  const pool = aimees(listJournal(userId), cats(userId));
+async function genererDuels(userId: number, focus: string[]): Promise<Usage> {
+  const pool = aimees(listJournal(userId), perim(userId, focus));
   if (pool.length < 4) return ZERO;
   const jouees = new Set(
     duels(userId).flatMap((x) => {
@@ -314,6 +324,7 @@ async function genererDuels(userId: number): Promise<Usage> {
     tmdb_id: e.tmdb_id,
     poster: e.tmdb_id && e.tmdb_media ? await posterOf(e.tmdb_media, e.tmdb_id).catch(() => null) : null,
     journal_id: e.id,
+    type: e.type,
   });
   const insert = db().prepare("INSERT INTO duels (user_id, axe, a, b) VALUES (?, ?, ?, ?)");
   for (const p of r.parsed_output.paires) {
@@ -326,24 +337,25 @@ async function genererDuels(userId: number): Promise<Usage> {
   return usage;
 }
 
-const enCours = new Map<number, Promise<Usage>>();
+const enCours = new Map<string, Promise<Usage>>();
 
 /** Garde quelques affiches et un duel d'avance (génération en arrière-plan, une à la fois). */
-export function remplir(userId: number, mode: Mode = "melange"): Promise<Usage> {
-  const deja = enCours.get(userId);
+export function remplir(userId: number, mode: Mode = "melange", focus: string[] = []): Promise<Usage> {
+  const k = `${userId}|${[...focus].sort().join(",")}`;
+  const deja = enCours.get(k);
   if (deja) return deja;
   const p = (async () => {
     let u = ZERO;
     // Tri : jusqu'à 3 lots si Haiku repropose des œuvres déjà connues (elles sont écartées).
     if (mode !== "duels") {
-      for (let i = 0; i < 3 && trisEnAttente(userId).length < 3; i++) u = ajoute(u, await genererTri(userId));
+      for (let i = 0; i < 3 && trisEnAttente(userId, focus).length < 3; i++) u = ajoute(u, await genererTri(userId, focus));
     }
-    if (mode !== "tri" && !duelsEnAttente(userId).length && aimees(listJournal(userId), cats(userId)).length >= 4) {
-      for (let i = 0; i < 2 && !duelsEnAttente(userId).length; i++) u = ajoute(u, await genererDuels(userId));
+    if (mode !== "tri" && !duelsEnAttente(userId, focus).length && aimees(listJournal(userId), perim(userId, focus)).length >= 4) {
+      for (let i = 0; i < 2 && !duelsEnAttente(userId, focus).length; i++) u = ajoute(u, await genererDuels(userId, focus));
     }
     return u;
-  })().finally(() => enCours.delete(userId));
-  enCours.set(userId, p);
+  })().finally(() => enCours.delete(k));
+  enCours.set(k, p);
   return p;
 }
 
@@ -356,7 +368,7 @@ export function repondreTri(userId: number, id: number, reponse: ReponseTri): bo
   db().prepare("UPDATE tri SET reponse = ?, repondu_at = datetime('now'), annulation = NULL WHERE id = ?").run(reponse, id);
   if (reponse === "bof") return true;
   const o = voeuvre(l.oeuvre);
-  const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media };
+  const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media, type: o.type ?? null };
   const fini = o.categorie === "livre" ? "Lu" : "Vu";
   const patchs: Record<Exclude<ReponseTri, "bof">, Patch> = {
     vu_aime: { ...base, statut: fini, plu: "Aimé (tri rapide)" },
@@ -436,7 +448,7 @@ export const MARQUEUR = MARQUEUR_REFS;
 export async function synthese(userId: number): Promise<{ resume: string; usage: Usage }> {
   const profile = getProfile(userId);
   // Candidats aux références : œuvres aimées, classées par victoires en duel.
-  const pool = aimees(listJournal(userId), cats(userId));
+  const pool = aimees(listJournal(userId), perim(userId));
   const victoires = new Map<number, number>();
   for (const x of duels(userId)) {
     const a = voeuvre(x.a).journal_id ?? 0;

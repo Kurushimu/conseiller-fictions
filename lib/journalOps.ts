@@ -1,7 +1,7 @@
 // Modifications du journal venues d'un retour rapide (« Je l'ai vu ») ou de la discussion.
 import { addJournal, dedupeJournal, deleteJournal, getDb, listJournal, updateJournal } from "./db";
 import { normalize, sameTitle } from "./guardrails";
-import { MOTIFS_ARRET, STATUTS, STATUTS_PARTIELS, type Categorie, type MotifArret, type JournalEntry, type Recommendation, type Statut } from "./types";
+import { MOTIFS_ARRET, STATUTS, STATUTS_PARTIELS, TYPES, type Categorie, type MotifArret, type JournalEntry, type Recommendation, type Statut } from "./types";
 
 export interface Patch {
   categorie: Categorie;
@@ -15,6 +15,8 @@ export interface Patch {
   deplu?: string | null;
   tmdb_id?: number | null;
   tmdb_media?: "movie" | "tv" | null;
+  /** Sous-catégorie du journal (Live action, Animation, Manga…), si on la connaît. */
+  type?: string | null;
 }
 
 const joindre = (avant: string | null, ajout: string | null | undefined) => {
@@ -43,7 +45,7 @@ export function appliquerPatch(userId: number, p: Patch, journalId?: number | nu
     updateJournal(userId, e.id, {
       categorie: e.categorie,
       titre: e.titre,
-      type: e.type,
+      type: e.type ?? (p.type && TYPES[e.categorie].includes(p.type) ? p.type : null),
       statut: statut ?? e.statut,
       progression: p.progression?.trim() || e.progression,
       // Le motif d'arrêt n'a de sens que pour un statut « vu en partie ».
@@ -63,7 +65,7 @@ export function appliquerPatch(userId: number, p: Patch, journalId?: number | nu
   const id = addJournal(userId, {
     categorie: p.categorie,
     titre,
-    type: null,
+    type: p.type && TYPES[p.categorie].includes(p.type) ? p.type : null,
     statut: statut ?? (p.categorie === "livre" ? "Lu" : "Vu"),
     progression: p.progression?.trim() || null,
     motif_arret: statut && STATUTS_PARTIELS.includes(statut) ? motif : null,
