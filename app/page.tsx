@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AvisRapide, ModeBadge, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
+import { AvisRapide, Fait, ModeBadge, type Defaire, nomModele, QuotaLigne, RecoCard, type QuotaInfo } from "@/components/RecoCard";
 import { api } from "@/lib/client";
+import { ecrireFiltre, lireFiltre } from "@/lib/filtrePlateformes";
 import { prefsRemplies } from "@/lib/prefs";
 import type { Profile, Recommendation, RecommendResult } from "@/lib/types";
 
@@ -17,7 +18,13 @@ const RACCOURCIS = [
 function Rappels() {
   const [recos, setRecos] = useState<Recommendation[]>([]);
   const [ouvert, setOuvert] = useState<string | null>(null);
-  const [faits, setFaits] = useState<Record<string, string>>({});
+  const [faits, setFaits] = useState<Record<string, { texte: string; defaire?: Defaire }>>({});
+  const noter = (r: Recommendation, texte: string, defaire?: Defaire) => setFaits((f) => ({ ...f, [r.titre_vf]: { texte, defaire } }));
+  const oublier = (r: Recommendation) =>
+    setFaits((f) => {
+      const { [r.titre_vf]: _, ...reste } = f;
+      return reste;
+    });
 
   useEffect(() => {
     api<Recommendation[]>("/api/rappels").then(setRecos, () => {});
@@ -25,7 +32,7 @@ function Rappels() {
   if (!recos.length) return null;
 
   const pasEncore = (r: Recommendation) => {
-    setFaits((f) => ({ ...f, [r.titre_vf]: "D'accord, je ne te le redemande plus." }));
+    noter(r, "D'accord, je ne te le redemande plus.", () => api("/api/rappels", { method: "DELETE", body: JSON.stringify(r) }));
     api("/api/rappels", { method: "POST", body: JSON.stringify(r) }).catch(() => {});
   };
 
@@ -43,9 +50,18 @@ function Rappels() {
             </div>
           </div>
           {faits[r.titre_vf] ? (
-            <p className="muted">{faits[r.titre_vf]}</p>
+            <div style={{ marginTop: 6 }}>
+              <Fait
+                texte={faits[r.titre_vf].texte}
+                defaire={faits[r.titre_vf].defaire}
+                onDefait={() => {
+                  oublier(r);
+                  setOuvert(null);
+                }}
+              />
+            </div>
           ) : ouvert === r.titre_vf ? (
-            <AvisRapide r={r} onFini={(t) => setFaits((f) => ({ ...f, [r.titre_vf]: t }))} />
+            <AvisRapide r={r} onFini={(t, d) => noter(r, t, d)} />
           ) : (
             <div className="actions">
               <button className="ghost" onClick={() => setOuvert(r.titre_vf)}>
@@ -69,8 +85,10 @@ export default function Home() {
   const [mine, setMine] = useState<string[]>([]);
   const [aConfigurer, setAConfigurer] = useState(false);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [filtre, setFiltre] = useState(true);
 
   useEffect(() => {
+    setFiltre(lireFiltre());
     api<Profile>("/api/profile").then(
       (p) => {
         setMine(p.plateformes ?? []);
@@ -90,7 +108,7 @@ export default function Home() {
     setError(null);
     setResult(null);
     try {
-      const r = await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie }) });
+      const r = await api<RecommendResult>("/api/recommend", { method: "POST", body: JSON.stringify({ envie, plateformes_seules: filtre && mine.length > 0 }) });
       setResult(r);
       if (r.quota) setQuota(r.quota);
     } catch (e) {
@@ -122,6 +140,24 @@ export default function Home() {
           </button>
         ))}
       </div>
+      {mine.length > 0 ? (
+        <label className="row" style={{ color: "var(--text)", margin: "0 0 12px" }}>
+          <input
+            type="checkbox"
+            style={{ width: "auto" }}
+            checked={filtre}
+            onChange={(e) => {
+              setFiltre(e.target.checked);
+              ecrireFiltre(e.target.checked);
+            }}
+          />
+          📺 Films et séries seulement sur mes plateformes ({mine.join(", ")})
+        </label>
+      ) : (
+        <p className="muted" style={{ margin: "0 0 12px" }}>
+          📺 Indique tes plateformes dans ton <a href="/profil">profil</a> pour ne voir que ce que tu peux regarder.
+        </p>
+      )}
       <button onClick={submit} disabled={loading || !envie.trim()} style={{ width: "100%" }}>
         {loading ? (<><span className="spinner" />Le conseiller réfléchit…</>) : "Trouve-moi quelque chose"}
       </button>
@@ -135,6 +171,11 @@ export default function Home() {
           {result.recommandations.map((r) => (
             <RecoCard key={r.slot + r.titre_vf} r={r} mine={mine} />
           ))}
+          {result.recommandations.length < 3 && result.filtre_plateformes && (
+            <div className="card muted">
+              Moins de 3 recos : le filtre plateformes a écarté des œuvres absentes de tes abonnements. Décoche-le pour en voir plus.
+            </div>
+          )}
           {result.rappel_liste && (
             <div className="card">📌 Dans ta liste « À voir », ça colle aussi : <strong>{result.rappel_liste}</strong></div>
           )}

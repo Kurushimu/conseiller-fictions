@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { debloquer, dicteeDisponible, dicter, lectureDisponible, parler, taire } from "@/lib/voix";
 import { ModeBadge, QuotaLigne, RecoCard } from "@/components/RecoCard";
 import { api } from "@/lib/client";
+import { lireFiltre } from "@/lib/filtrePlateformes";
 import { MOTIFS_ARRET, type MotifArret, type Profile, type RecommendResult } from "@/lib/types";
 
 interface Action {
@@ -48,13 +49,26 @@ const pourApi = (m: Message) => ({
 
 function Carte({ a, onFait }: { a: Action; onFait: (etat: Action["etat"]) => void }) {
   const [envoi, setEnvoi] = useState(false);
+  // De quoi défaire la carte validée (le temps de la visite).
+  const [annulation, setAnnulation] = useState<unknown>(null);
   async function appliquer() {
     setEnvoi(true);
-    const ok = await api("/api/chat/appliquer", { method: "POST", body: JSON.stringify(a) }).then(
+    const res = await api<{ annulation: unknown }>("/api/chat/appliquer", { method: "POST", body: JSON.stringify(a) }).catch(() => null);
+    setAnnulation(res?.annulation ?? null);
+    setEnvoi(false);
+    onFait(res ? "applique" : "erreur");
+  }
+  async function defaire() {
+    setEnvoi(true);
+    const ok = await api("/api/journal/annuler", { method: "POST", body: JSON.stringify({ annulation }) }).then(
       () => true,
       () => false,
     );
-    onFait(ok ? "applique" : "erreur");
+    setEnvoi(false);
+    if (ok) {
+      setAnnulation(null);
+      onFait(undefined);
+    }
   }
   const details = [
     a.statut,
@@ -75,8 +89,18 @@ function Carte({ a, onFait }: { a: Action; onFait: (etat: Action["etat"]) => voi
         </strong>
         <div style={{ fontSize: ".85rem" }}>{details.join(" · ")}</div>
         {a.etat ? (
-          <div className="muted" style={{ marginTop: 4 }}>
-            {a.etat === "applique" ? "✓ Enregistré" : a.etat === "ignore" ? "Ignoré" : "Erreur, réessaie plus tard"}
+          <div className="row" style={{ marginTop: 4, gap: 8 }}>
+            <span className="muted">{a.etat === "applique" ? "✓ Enregistré" : a.etat === "ignore" ? "Ignoré" : "Erreur, réessaie plus tard"}</span>
+            {(a.etat === "ignore" || (a.etat === "applique" && annulation !== null)) && (
+              <button
+                className="ghost"
+                style={{ padding: "4px 10px", fontSize: ".8rem" }}
+                disabled={envoi}
+                onClick={() => (a.etat === "ignore" ? onFait(undefined) : defaire())}
+              >
+                ↩️ Annuler
+              </button>
+            )}
           </div>
         ) : (
           <div className="actions">
@@ -182,7 +206,7 @@ export default function Discuter() {
     try {
       const r = await api<{ reponse: string; actions: Action[]; reco: RecommendResult | null; note: string | null }>("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ messages: suite.map(pourApi) }),
+        body: JSON.stringify({ messages: suite.map(pourApi), plateformes_seules: lireFiltre() }),
       });
       const rep: Message = { role: "assistant", content: r.reponse, actions: r.actions, reco: r.reco, note: r.note };
       setMessages([...suite, rep]);

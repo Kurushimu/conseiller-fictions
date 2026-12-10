@@ -8,7 +8,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { getDb, getProfile, listJournal, saveProfile } from "./db";
 import { sameTitle } from "./guardrails";
-import { appliquerPatch } from "./journalOps";
+import { annulerPatch, appliquerPatchAnnulable, type Annulation, type Patch } from "./journalOps";
 import { SOUS_GENRES } from "./prefs";
 import { renderUserContext } from "./prompt";
 import { coutAppel } from "./recommend";
@@ -57,6 +57,9 @@ function migrer() {
     reponse TEXT,
     repondu_at TEXT
   )`);
+  // Ce qu'il faut défaire dans le journal si la réponse de tri est corrigée.
+  const colsTri = (d.prepare("PRAGMA table_info(tri)").all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!colsTri.includes("annulation")) d.exec("ALTER TABLE tri ADD COLUMN annulation TEXT");
   // Ancienne version des duels (œuvres hors journal) : on oublie celles pas encore jouées.
   d.exec(`DELETE FROM duels WHERE choix IS NULL AND a NOT LIKE '%"journal_id":%'`);
 }
@@ -98,7 +101,15 @@ export function etat(userId: number) {
   const repondus = triFaits + duelsFaits;
   // Pas de fin : un palier de 25 réponses après l'autre.
   const prochainPalier = (Math.floor(repondus / PALIER) + 1) * PALIER;
-  return { repondus, palier: PALIER, prochainPalier, tri: triFaits, duels: duelsFaits, duelsPossibles: aimees(listJournal(userId)).length >= 4 };
+  return {
+    repondus,
+    palier: PALIER,
+    prochainPalier,
+    tri: triFaits,
+    duels: duelsFaits,
+    duelsPossibles: aimees(listJournal(userId)).length >= 4,
+    peutCorriger: peutCorriger(userId),
+  };
 }
 
 const voeuvre = (s: string) => JSON.parse(s) as Oeuvre;
@@ -309,11 +320,11 @@ export function remplir(userId: number, mode: Mode = "melange"): Promise<Usage> 
 export function repondreTri(userId: number, id: number, reponse: ReponseTri): boolean {
   const l = db().prepare("SELECT id, axe, oeuvre, reponse FROM tri WHERE id = ? AND user_id = ?").get(id, userId) as unknown as LigneTri | undefined;
   if (!l || l.reponse) return false;
-  db().prepare("UPDATE tri SET reponse = ?, repondu_at = datetime('now') WHERE id = ?").run(reponse, id);
+  db().prepare("UPDATE tri SET reponse = ?, repondu_at = datetime('now'), annulation = NULL WHERE id = ?").run(reponse, id);
   if (reponse === "bof") return true;
   const o = voeuvre(l.oeuvre);
   const base = { categorie: o.categorie, titre: o.titre, annee: o.annee, tmdb_id: o.tmdb_id, tmdb_media: o.media };
-  const patchs: Record<Exclude<ReponseTri, "bof">, Parameters<typeof appliquerPatch>[1]> = {
+  const patchs: Record<Exclude<ReponseTri, "bof">, Patch> = {
     vu_aime: { ...base, statut: "Vu", plu: "Aimé (tri rapide)" },
     vu_moyen: { ...base, statut: "Vu", deplu: "Avis mitigé (tri rapide)" },
     vu_pas_aime: { ...base, statut: "Vu", deplu: "Pas aimé (tri rapide)" },
@@ -322,7 +333,8 @@ export function repondreTri(userId: number, id: number, reponse: ReponseTri): bo
     drop_pas_aime: { ...base, statut: "Abandonné", motif_arret: "pas_aime" },
     tente: { ...base, statut: "À voir / lire" },
   };
-  appliquerPatch(userId, patchs[reponse]);
+  const { annulation } = appliquerPatchAnnulable(userId, patchs[reponse]);
+  db().prepare("UPDATE tri SET annulation = ? WHERE id = ?").run(JSON.stringify(annulation), id);
   return true;
 }
 
@@ -331,6 +343,48 @@ export function repondreDuel(userId: number, id: number, choix: ChoixDuel): bool
     .prepare("UPDATE duels SET choix = ?, repondu_at = datetime('now') WHERE id = ? AND user_id = ? AND choix IS NULL")
     .run(choix, id, userId);
   return Number(res.changes) > 0;
+}
+
+// ---------- Corriger le choix précédent ----------
+
+/** Réponses des dernières 24 h, la plus récente d'abord (tri et duels mélangés). */
+function dernieresReponses(userId: number) {
+  return db()
+    .prepare(
+      `SELECT 'tri' AS type, id, repondu_at FROM tri WHERE user_id = ? AND reponse IS NOT NULL AND repondu_at >= datetime('now', '-1 day')
+       UNION ALL
+       SELECT 'duel' AS type, id, repondu_at FROM duels WHERE user_id = ? AND choix IS NOT NULL AND repondu_at >= datetime('now', '-1 day')
+       ORDER BY repondu_at DESC, id DESC`,
+    )
+    .all(userId, userId) as unknown as { type: "tri" | "duel"; id: number; repondu_at: string }[];
+}
+
+export const peutCorriger = (userId: number) => dernieresReponses(userId).length > 0;
+
+/**
+ * Annule la dernière réponse (tri ou duel) et la repose : ce qu'elle avait ajouté ou changé dans
+ * le journal est défait. On peut remonter plusieurs réponses en arrière (dans les dernières 24 h).
+ */
+export function corrigerDerniere(userId: number): Prochain {
+  const [der] = dernieresReponses(userId);
+  if (!der) return null;
+  if (der.type === "duel") {
+    db().prepare("UPDATE duels SET choix = NULL, repondu_at = NULL WHERE id = ? AND user_id = ?").run(der.id, userId);
+    const l = db().prepare("SELECT id, axe, a, b FROM duels WHERE id = ?").get(der.id) as unknown as LigneDuel;
+    return { type: "duel", id: l.id, axe: l.axe, a: voeuvre(l.a), b: voeuvre(l.b) };
+  }
+  const l = db().prepare("SELECT id, axe, oeuvre, annulation FROM tri WHERE id = ? AND user_id = ?").get(der.id, userId) as unknown as LigneTri & {
+    annulation: string | null;
+  };
+  if (l.annulation) {
+    try {
+      annulerPatch(userId, JSON.parse(l.annulation) as Annulation);
+    } catch (e) {
+      console.warn("Correction du tri : journal non modifié", e);
+    }
+  }
+  db().prepare("UPDATE tri SET reponse = NULL, repondu_at = NULL, annulation = NULL WHERE id = ?").run(der.id);
+  return { type: "tri", id: l.id, axe: l.axe, oeuvre: voeuvre(l.oeuvre) };
 }
 
 // ---------- Synthèse ----------

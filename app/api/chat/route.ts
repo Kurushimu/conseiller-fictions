@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/api";
 import { discuter, type MessageChat } from "@/lib/chat";
 import { getProfile, listJournal, logReco, recentRecoTitles, recosToday } from "@/lib/db";
 import { ConseillerError, recommend } from "@/lib/recommend";
+import { refusActifs } from "@/lib/refus";
 import { modelePour, quotaPremium } from "@/lib/quota";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
   if (!process.env.ANTHROPIC_API_KEY) {
     return NextResponse.json({ error: "Clé ANTHROPIC_API_KEY manquante (voir le README)." }, { status: 500 });
   }
-  const b = (await req.json().catch(() => ({}))) as { messages?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { messages?: unknown; plateformes_seules?: unknown };
   const messages = (Array.isArray(b.messages) ? b.messages : [])
     .filter((m): m is MessageChat => !!m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && !!m.content.trim())
     .slice(-20);
@@ -38,7 +39,10 @@ export async function POST(req: Request) {
         note = `Tu as atteint la limite de ${LIMITE} recos pour aujourd'hui. Reviens demain !`;
       } else {
         const { model, premium } = modelePour(user);
-        const res = await recommend(getProfile(user.id), listJournal(user.id), r.recommandation, recentRecoTitles(user.id), model);
+        const res = await recommend(getProfile(user.id), listJournal(user.id), r.recommandation, recentRecoTitles(user.id), model, {
+          refus: refusActifs(user.id),
+          plateformesSeules: b.plateformes_seules === true,
+        });
         logReco(user.id, r.recommandation, res, premium);
         reco = { ...res, mode: premium ? ("premium" as const) : ("eco" as const), quota: quotaPremium(user) };
       }

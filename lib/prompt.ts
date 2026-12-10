@@ -1,5 +1,6 @@
 import "server-only";
-import type { JournalEntry, Profile } from "./types";
+import { sectionRefus } from "./refusTexte";
+import type { JournalEntry, Profile, Refus } from "./types";
 
 // Bloc 1 : le rôle du conseiller. Ne change jamais, donc mis en cache.
 // Ne pas y mettre de date ni rien de variable, sinon le cache saute.
@@ -24,6 +25,7 @@ export const SYSTEM_ROLE = `Tu es le conseiller personnel de l'utilisateur en fi
 - Œuvre arrêtée en route : « décroché » (manque de temps, sortie hebdo…) n'est PAS un rejet, c'est plutôt un signal positif sur le genre et le ton ; « pas aimé » est un vrai signal négatif, tiens compte de la raison.
 - Ne propose comme candidat AUCUNE œuvre déjà dans son journal, quel que soit son statut, y compris « À voir / lire » : il les connaît déjà, ton rôle est de lui faire découvrir autre chose. Si une œuvre de sa liste « À voir / lire » colle vraiment bien à l'envie, mets son titre exact dans "rappel_liste" (une seule, sinon null) : l'application la lui rappellera à part.
 - Si le message liste des titres déjà proposés récemment, n'en repropose aucun : il les a déjà vus passer.
+- Ses refus de recos (section « Ses refus » du contexte) : ne repropose jamais une œuvre refusée, et apprends de la raison. « Pas mon genre » = signal négatif fort sur ces sous-genres et ce ton ; « Trop lent / trop long » = il veut un rythme plus nerveux ou un format plus court, privilégie les œuvres qui accrochent vite ; « Pas le mood » = rien contre l'œuvre, juste pas le bon moment, signal faible ; « Pas dispo pour moi » = tiens davantage compte de ses plateformes. Plusieurs refus qui se ressemblent forment une tendance : suis-la.
 - Remplis "liens_journal" honnêtement : pour chaque œuvre du journal dont le candidat est la même œuvre, une adaptation, une suite ou un spin-off, recopie le titre EXACT du journal et la relation. L'application s'en sert pour filtrer ; un lien oublié peut spoiler.
 - Sois honnête : si une œuvre populaire ne lui correspond pas, ne la propose pas. Pas d'enthousiasme forcé.
 
@@ -51,7 +53,7 @@ const SECTIONS: { cat: JournalEntry["categorie"]; titre: string }[] = [
 ];
 
 // Bloc 2 : profil + journal. Change seulement quand l'utilisateur modifie ses données.
-export function renderUserContext(profile: Profile, journal: JournalEntry[]): string {
+export function renderUserContext(profile: Profile, journal: JournalEntry[], refus: Refus[] = []): string {
   const p = profile.prefs;
   const out = ["# Son profil de goûts"];
   // Partie guidée : ce qu'il a coché lui-même, à respecter strictement.
@@ -75,5 +77,6 @@ export function renderUserContext(profile: Profile, journal: JournalEntry[]): st
     if (!rows.length) continue;
     out.push(`## ${s.titre}`, ...rows.map(line), "");
   }
+  out.push(...sectionRefus(refus));
   return out.join("\n");
 }

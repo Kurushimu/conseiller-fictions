@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
-import { CHOIX_DUEL, etat, MODES, PALIER, prochain, remplir, type Mode, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
+import { CHOIX_DUEL, corrigerDerniere, etat, MODES, PALIER, prochain, remplir, type Mode, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
   }
 }
 
-/** { type: "tri", id, reponse } | { type: "duel", id, choix } | { type: "synthese" } */
+/** { type: "tri", id, reponse } | { type: "duel", id, choix } | { type: "corriger" } | { type: "synthese" } */
 export async function POST(req: Request) {
   const { user, denied } = await requireUser();
   if (denied) return denied;
@@ -39,6 +39,13 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown; mode?: unknown };
   const mode = modeDe(b.mode);
   try {
+    if (b.type === "corriger") {
+      // Annule la dernière réponse et la repose tout de suite.
+      const repose = corrigerDerniere(user.id);
+      if (!repose) return NextResponse.json({ error: "Rien à corriger (seulement les réponses des dernières 24 h)." }, { status: 400 });
+      remplir(user.id, mode).catch((e) => console.error("Affiner (arrière-plan) :", e));
+      return NextResponse.json({ ...etat(user.id), prochain: repose });
+    }
     if (b.type === "synthese") {
       if (etat(user.id).repondus < 10) return NextResponse.json({ error: "Réponds à au moins 10 questions d'abord." }, { status: 400 });
       return NextResponse.json({ ...(await suite(user.id, mode)), resume: (await synthese(user.id)).resume });

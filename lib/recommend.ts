@@ -4,8 +4,11 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { exclusionReason, sameTitle } from "./guardrails";
 import { renderUserContext, SYSTEM_ROLE } from "./prompt";
+import { findBook } from "./openlibrary";
+import { horsPlateformes } from "./platforms";
+import { refusBloquant } from "./refus";
 import { findTitle, movieCollection, watchProviders } from "./tmdb";
-import type { JournalEntry, Profile, Recommendation, RecommendResult } from "./types";
+import type { JournalEntry, Profile, Recommendation, RecommendResult, Refus } from "./types";
 
 // Sonnet 5.5 pour les recommandations (choix du projet). Haiku 5.5 viendra plus tard pour le « mode éco ».
 export const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
@@ -17,6 +20,7 @@ const CandidatSchema = z.object({
   categorie: z.enum(["film", "serie", "livre"]),
   titre_vf: z.string(),
   titre_vo: z.string(),
+  auteur: z.string().nullable().describe("Lectures : auteur principal (ou scénariste). null pour un film ou une série."),
   annee: z.number().int().nullable(),
   format: z.string().describe("Ex. : Film, Série live, Série animée, Roman, Comics, Manga, Manhwa, BD"),
   duree: z.string().describe("Ex. : 2h10, 3 saisons (24 épisodes de 50 min), 5 tomes"),
@@ -48,7 +52,25 @@ const getClient = () => (client ??= new Anthropic());
 
 export class ConseillerError extends Error {}
 
-async function askClaude(model: string, profile: Profile, journal: JournalEntry[], envie: string, deja_ecartes: string[], recents: string[]) {
+export interface OptionsReco {
+  /** Recos refusées encore actives : jamais reproposées, et données au conseiller pour qu'il apprenne. */
+  refus?: Refus[];
+  /** Films et séries seulement s'ils sont inclus dans l'abonnement d'une de ses plateformes. */
+  plateformesSeules?: boolean;
+}
+
+/** Le filtre plateformes ne s'applique que si la personne a indiqué ses plateformes. */
+export const filtreActif = (profile: Profile, o: OptionsReco) => Boolean(o.plateformesSeules && profile.plateformes.length);
+
+async function askClaude(
+  model: string,
+  profile: Profile,
+  journal: JournalEntry[],
+  envie: string,
+  deja_ecartes: string[],
+  recents: string[],
+  opts: OptionsReco,
+) {
   const today = new Date().toLocaleDateString("fr-BE", { day: "numeric", month: "long", year: "numeric" });
   let userText = `Date du jour : ${today}.\n\nMon envie du moment :\n${envie}`;
   if (recents.length) {
@@ -56,6 +78,12 @@ async function askClaude(model: string, profile: Profile, journal: JournalEntry[
   }
   if (deja_ecartes.length) {
     userText += `\n\nNe propose pas ces titres, déjà écartés : ${deja_ecartes.join(" ; ")}.`;
+  }
+  if (filtreActif(profile, opts)) {
+    userText +=
+      `\n\nFiltre plateformes activé : pour les films et les séries, propose uniquement des œuvres incluses dans l'abonnement ` +
+      `d'une de mes plateformes en Belgique (${profile.plateformes.join(", ")}), pas en location ni à l'achat. ` +
+      `Les lectures ne sont pas concernées. Dans le doute sur une dispo, choisis une autre œuvre.`;
   }
 
   const eco = model === MODEL_ECO;
@@ -69,7 +97,7 @@ async function askClaude(model: string, profile: Profile, journal: JournalEntry[
     system: [
       // Les deux blocs sont mis en cache : on ne paie plein tarif que la partie qui change (l'envie).
       { type: "text", text: SYSTEM_ROLE, cache_control: { type: "ephemeral" } },
-      { type: "text", text: renderUserContext(profile, journal), cache_control: { type: "ephemeral" } },
+      { type: "text", text: renderUserContext(profile, journal, opts.refus ?? []), cache_control: { type: "ephemeral" } },
     ],
     messages: [{ role: "user", content: userText }],
   });
@@ -128,7 +156,21 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat; _co
     tmdb_media: null,
     dispo: null,
   };
-  if (c.categorie === "livre") return rec;
+  if (c.categorie === "livre") {
+    try {
+      const f = await findBook([c.titre_vo, c.titre_vf], c.auteur);
+      if (f) {
+        rec.poster = f.couverture;
+        rec.auteurs = f.auteurs;
+        rec.pages = f.pages;
+        rec.fiche = f.lien;
+      }
+    } catch (err) {
+      console.warn("Open Library indisponible :", err);
+    }
+    if (!rec.auteurs?.length && c.auteur) rec.auteurs = [c.auteur];
+    return rec;
+  }
   const media = c.categorie === "film" ? "movie" : "tv";
   try {
     const match = await findTitle(media, [c.titre_vo, c.titre_vf], c.annee);
@@ -144,7 +186,14 @@ async function enrich(c: Candidat): Promise<Recommendation & { _c: Candidat; _co
   return rec;
 }
 
-export async function recommend(profile: Profile, journal: JournalEntry[], envie: string, recents: string[] = [], model: string = MODEL): Promise<RecommendResult> {
+export async function recommend(
+  profile: Profile,
+  journal: JournalEntry[],
+  envie: string,
+  recents: string[] = [],
+  model: string = MODEL,
+  opts: OptionsReco = {},
+): Promise<RecommendResult> {
   const usage: RecommendResult["usage"] = {
     input: 0,
     cache_read: 0,
@@ -160,9 +209,10 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
   let question: string | null = null;
   let rappel: string | null = null;
 
-  // Au plus 2 appels : le second seulement si les garde-fous ont vidé une case.
-  for (let essai = 0; essai < 2 && retenus.size < SLOTS.length; essai++) {
-    const { data, usage: u, modele, fallback } = await askClaude(model, profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents);
+  const filtre = filtreActif(profile, opts);
+  // Au plus 2 appels (3 avec le filtre plateformes, qui écarte davantage) : les suivants seulement si une case est vide.
+  for (let essai = 0; essai < (filtre ? 3 : 2) && retenus.size < SLOTS.length; essai++) {
+    const { data, usage: u, modele, fallback } = await askClaude(model, profile, journal, envie, exclus.map((e) => e.split(" — ")[0]), recents, opts);
     if (!usage.modeles.includes(modele)) usage.modeles.push(modele);
     usage.fallback ||= fallback;
     const cout = coutAppel(modele, u);
@@ -186,7 +236,9 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
       if (retenus.has(r.slot)) continue;
       const raison =
         exclusionReason({ ...r._c, tmdb_id: r.tmdb_id, tmdb_media: r.tmdb_media, tmdb_collection: r._collection }, journal) ??
-        (recents.some((t) => sameTitle(t, r.titre_vf) || sameTitle(t, r.titre_vo)) ? "déjà proposé récemment" : null);
+        (recents.some((t) => sameTitle(t, r.titre_vf) || sameTitle(t, r.titre_vo)) ? "déjà proposé récemment" : null) ??
+        refusBloquant(r, opts.refus ?? []) ??
+        (filtre ? horsPlateformes(r, r._c.categorie, profile.plateformes) : null);
       if (raison) {
         exclus.push(`${r.titre_vf} — ${raison}`);
         continue;
@@ -202,6 +254,7 @@ export async function recommend(profile: Profile, journal: JournalEntry[], envie
     question,
     rappel_liste: rappel,
     exclus,
+    filtre_plateformes: filtre,
     usage,
   };
 }
