@@ -7,11 +7,13 @@ import { ecrireFiltre, lireFiltre } from "@/lib/filtrePlateformes";
 import { categoriesActives, prefsRemplies } from "@/lib/prefs";
 import type { Categorie, Profile, Recommendation, RecommendResult } from "@/lib/types";
 
-const RACCOURCIS = [
-  "20 minutes", "Un film ce soir", "Une série à binger", "Un long projet", "Une lecture",
-  "Cerveau éteint", "Concentré", "Envie d'être bousculé",
-  "Seul", "Entre amis", "Avant de dormir",
-  "Épique", "Chill", "Sombre", "Drôle", "Émouvant", "Tendu",
+/** L'envie du moment se dit ici, au moment de la reco (pas dans le profil). */
+const RACCOURCIS: { groupe: string; items: string[] }[] = [
+  { groupe: "Quoi", items: ["Un film ce soir", "Une série à binger", "Une lecture"] },
+  { groupe: "Temps", items: ["20 minutes", "Une soirée", "Un long projet"] },
+  { groupe: "Énergie", items: ["Cerveau éteint", "Concentré", "Envie d'être bousculé"] },
+  { groupe: "Contexte", items: ["Seul", "Entre amis", "Avant de dormir"] },
+  { groupe: "Ambiance", items: ["Épique", "Chill", "Sombre", "Drôle", "Émouvant", "Tendu"] },
 ];
 
 /** Raccourcis propres à une famille : cachés s'il ne l'a pas cochée dans son profil. */
@@ -127,11 +129,11 @@ export default function Home() {
   return (
     <>
       <h1>Qu&apos;est-ce qui te ferait envie ?</h1>
-      <p className="sub">Temps dispo, énergie, ambiance, format… ou un « comme X mais avec Y, sans Z ».</p>
+      <p className="sub">Dis-moi ton envie du moment en quelques mots, ou touche les raccourcis. Un « comme X mais avec Y, sans Z » marche aussi.</p>
       <Rappels />
       {aConfigurer && (
         <div className="card">
-          ✨ Pour des recos qui te ressemblent, commence par <a href="/profil">configurer ton profil de goûts</a> (2 minutes).
+          ✨ Pour des recos qui te ressemblent, commence par <a href="/bienvenue">le jeu des affiches</a> (2 minutes, pas de formulaire).
         </div>
       )}
       <textarea
@@ -139,12 +141,21 @@ export default function Home() {
         onChange={(e) => setEnvie(e.target.value)}
         placeholder="Ex. : un film ce soir, épique, avec des personnages qui construisent un empire, pas trop long"
       />
-      <div className="chips">
-        {RACCOURCIS.filter((c) => !RACCOURCI_FAMILLE[c] || cats.includes(RACCOURCI_FAMILLE[c])).map((c) => (
-          <button key={c} className={`chip ${envie.includes(c) ? "on" : ""}`} onClick={() => toggle(c)}>
-            {c}
-          </button>
-        ))}
+      <div style={{ margin: "10px 0 14px" }}>
+        {RACCOURCIS.map(({ groupe, items }) => {
+          const visibles = items.filter((c) => !RACCOURCI_FAMILLE[c] || cats.includes(RACCOURCI_FAMILLE[c]));
+          if (visibles.length < 2) return null;
+          return (
+            <div key={groupe} className="row" style={{ gap: 6, marginBottom: 6 }}>
+              <span className="muted" style={{ width: 70 }}>{groupe}</span>
+              {visibles.map((c) => (
+                <button key={c} className={`chip ${envie.includes(c) ? "on" : ""}`} onClick={() => toggle(c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          );
+        })}
       </div>
       {!ecrans ? null : mine.length > 0 ? (
         <label className="row" style={{ color: "var(--text)", margin: "0 0 12px" }}>

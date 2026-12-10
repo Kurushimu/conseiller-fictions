@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api";
 import { CHOIX_DUEL, corrigerDerniere, etat, MODES, PALIER, prochain, remplir, type Mode, repondreDuel, repondreTri, REPONSES_TRI, synthese, type ChoixDuel, type ReponseTri } from "@/lib/duels";
-import { clesValides } from "@/lib/prefs";
+import { clesValides, reponseDesEtoiles } from "@/lib/prefs";
 import { linkJournalAtMost } from "@/lib/tmdbLink";
 
 export const runtime = "nodejs";
@@ -34,13 +34,16 @@ export async function GET(req: Request) {
   }
 }
 
-/** { type: "tri", id, reponse } | { type: "duel", id, choix } | { type: "corriger" } | { type: "synthese" } */
+/** Étoiles 1 à 5 (note facultative en un tap), sinon null. */
+const etoilesDe = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 5 ? v : null);
+
+/** { type: "tri", id, reponse } | { type: "tri", id, etoiles } | { type: "duel", id, choix } | { type: "corriger" } | { type: "synthese" } */
 export async function POST(req: Request) {
   const { user, denied } = await requireUser();
   if (denied) return denied;
   const manque = sansCle();
   if (manque) return manque;
-  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; choix?: unknown; mode?: unknown; focus?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { type?: unknown; id?: unknown; reponse?: unknown; etoiles?: unknown; choix?: unknown; mode?: unknown; focus?: unknown };
   const mode = modeDe(b.mode);
   const focus = focusDe(b.focus);
   try {
@@ -56,8 +59,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ ...(await suite(user.id, mode, focus)), resume: (await synthese(user.id)).resume });
     }
     const avant = etat(user.id).repondus;
-    if (b.type === "tri" && typeof b.id === "number" && REPONSES_TRI.includes(b.reponse as ReponseTri)) {
-      repondreTri(user.id, b.id, b.reponse as ReponseTri);
+    const etoiles = etoilesDe(b.etoiles);
+    // Une note en étoiles suffit : elle dit aussi s'il a aimé.
+    const reponse = etoiles !== null ? reponseDesEtoiles(etoiles) : (b.reponse as ReponseTri);
+    if (b.type === "tri" && typeof b.id === "number" && REPONSES_TRI.includes(reponse)) {
+      repondreTri(user.id, b.id, reponse, etoiles);
       await linkJournalAtMost(user.id, 3000);
     } else if (b.type === "duel" && typeof b.id === "number" && CHOIX_DUEL.includes(b.choix as ChoixDuel)) {
       repondreDuel(user.id, b.id, b.choix as ChoixDuel);

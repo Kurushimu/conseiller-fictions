@@ -1,24 +1,57 @@
 // Choix proposés dans l'écran « Configurer mon profil de goûts ».
 import { PREFS_VIDES, TYPES, type Categorie, type Prefs } from "./types";
 
+// Liste de référence des sous-genres. Le profil ne les fait plus cocher : la synthèse du tri et des duels
+// choisit dans cette liste ce qui ressort de ses réponses, et il peut corriger depuis son profil.
+// Garder les anciens libellés tels quels : des profils existants les utilisent.
 export const SOUS_GENRES: { groupe: string; items: string[] }[] = [
   {
     groupe: "Fantasy",
-    items: ["Fantasy épique", "Dark fantasy", "Grimdark", "Magie codifiée", "Progression fantasy", "Isekai", "Contes et mythologie"],
+    items: [
+      "Fantasy épique", "Quête initiatique", "Dark fantasy", "Grimdark", "Magie codifiée", "Fantasy politique et intrigues de cour",
+      "Low fantasy", "Sword and sorcery", "Progression fantasy", "Système et donjons (LitRPG)", "Isekai", "Cultivation (wuxia, xianxia)",
+      "Académie de magie", "Fantasy urbaine", "Fantasy historique", "Fantasy de guerre et d'armées", "Dragons et créatures",
+      "Contes et mythologie", "Fantasy humoristique",
+    ],
   },
   {
     groupe: "Science-fiction",
-    items: ["Hard SF", "Space opera", "Space opera politique", "Cyberpunk", "Dystopie", "Post-apo et survie", "Voyage dans le temps", "Mecha"],
+    items: [
+      "Hard SF", "Space opera", "Space opera politique", "SF militaire", "Exploration spatiale", "Premier contact", "Cyberpunk",
+      "Transhumanisme et biotech", "IA et robots", "Dystopie", "Post-apo et survie", "Voyage dans le temps", "Multivers et dimensions",
+      "Uchronie", "Steampunk et rétrofutur", "Mecha", "SF sociale et philosophique",
+    ],
   },
   {
     groupe: "Action et aventure",
-    items: ["Super-héros", "Action chorégraphiée", "Kaiju et monstres", "Épopée historique", "Guerre", "Heist et casse", "Aventure exploration"],
+    items: [
+      "Super-héros", "Super-héros déconstruits", "Action chorégraphiée", "Arts martiaux", "Kaiju et monstres", "Épopée historique",
+      "Guerre", "Heist et casse", "Aventure exploration", "Jeu mortel et battle royale", "Survie en groupe", "Shōnen de combat",
+    ],
+  },
+  {
+    groupe: "Héros et récits",
+    items: [
+      "Bâtisseur (empire, équipe, technologie)", "Stratège et génie tactique", "Du zéro au héros", "Héros surpuissant", "Antihéros",
+      "Équipe soudée", "Révolte contre un régime", "Vengeance", "Intrigues et complots",
+    ],
   },
   {
     groupe: "Autres",
-    items: ["Thriller", "Horreur", "Polar et enquête", "Drame", "Comédie", "Romance", "Romance ado", "Dystopie ado", "Documentaire", "Stand-up"],
+    items: [
+      "Thriller", "Horreur", "Horreur cosmique", "Polar et enquête", "Mystère et énigmes", "Drame", "Comédie", "Comédie d'action",
+      "Tranche de vie", "Romance", "Romance ado", "Dystopie ado", "Western", "Documentaire", "Stand-up",
+    ],
   },
 ];
+export const TOUS_SOUS_GENRES = SOUS_GENRES.flatMap((g) => g.items);
+
+/** Note en étoiles (1 à 5, un tap) → note du journal sur 10. */
+export const noteSur10 = (etoiles: number) => Math.min(5, Math.max(1, Math.round(etoiles))) * 2;
+/** Étoiles → réponse du tri : 4-5 aimé, 3 mitigé, 1-2 pas aimé. */
+export const reponseDesEtoiles = (etoiles: number): "vu_aime" | "vu_moyen" | "vu_pas_aime" => (etoiles >= 4 ? "vu_aime" : etoiles === 3 ? "vu_moyen" : "vu_pas_aime");
+/** Note sur 10 → étoiles (pour l'affichage), null sans note. */
+export const etoilesDe = (note: number | null | undefined) => (typeof note === "number" ? Math.max(0, Math.min(5, Math.round(note / 2))) : null);
 
 /** Les grandes familles qu'on peut cocher (au moins une ; rien de coché = tout). */
 export const CATEGORIES: { cat: Categorie; label: string; emoji: string }[] = [
@@ -123,6 +156,7 @@ export function cleanPrefs(v: unknown): Prefs {
     types,
     aimes,
     evites: liste(o.evites).filter((x) => !aimes.includes(x)),
+    retires: liste(o.retires, 120).filter((x) => !aimes.includes(x)),
     references: texte(o.references),
     rythme: texte(o.rythme, 80) || "indifférent",
     refus: texte(o.refus),

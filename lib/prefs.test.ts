@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { categoriesActives, categoriesRestreintes, cleanPrefs, clesPermises, decrirePerimetre, normaliserType, oeuvrePermise, prefsRemplies } from "./prefs";
+import { categoriesActives, categoriesRestreintes, cleanPrefs, clesPermises, decrirePerimetre, etoilesDe, normaliserType, noteSur10, oeuvrePermise, prefsRemplies, reponseDesEtoiles, TOUS_SOUS_GENRES } from "./prefs";
 
 test("rien de coché = toutes les familles", () => {
   const p = cleanPrefs({});
@@ -54,4 +54,33 @@ test("oeuvrePermise et normaliserType", () => {
   assert.equal(normaliserType("serie", "Animé japonais (série)"), "Animation japonaise");
   assert.equal(normaliserType("serie", "Série live"), "Live action");
   assert.equal(normaliserType("livre", "BD"), "BD franco-belge");
+});
+
+test("note en étoiles : rangée sur 10, et dit s'il a aimé", () => {
+  assert.equal(noteSur10(1), 2);
+  assert.equal(noteSur10(5), 10);
+  assert.equal(noteSur10(9), 10);
+  assert.equal(etoilesDe(8), 4);
+  assert.equal(etoilesDe(null), null);
+  assert.equal(reponseDesEtoiles(5), "vu_aime");
+  assert.equal(reponseDesEtoiles(4), "vu_aime");
+  assert.equal(reponseDesEtoiles(3), "vu_moyen");
+  assert.equal(reponseDesEtoiles(1), "vu_pas_aime");
+});
+
+test("4 étoiles et plus = assez aimé pour les duels (note ≥ 7)", () => {
+  assert.ok(noteSur10(4) >= 7);
+  assert.ok(noteSur10(3) < 7);
+});
+
+test("sous-genres retirés : gardés, sauf s'il les aime de nouveau ; anciens profils sans le champ", () => {
+  assert.deepEqual(cleanPrefs({ aimes: ["Grimdark"] }).retires, []);
+  const p = cleanPrefs({ aimes: ["Grimdark"], retires: ["Isekai", "Grimdark"] });
+  assert.deepEqual(p.retires, ["Isekai"]);
+});
+
+test("les anciens libellés de sous-genres existent toujours", () => {
+  for (const g of ["Fantasy épique", "Dark fantasy", "Grimdark", "Magie codifiée", "Progression fantasy", "Isekai", "Contes et mythologie", "Hard SF", "Space opera", "Space opera politique", "Cyberpunk", "Dystopie", "Post-apo et survie", "Voyage dans le temps", "Mecha", "Super-héros", "Action chorégraphiée", "Kaiju et monstres", "Épopée historique", "Guerre", "Heist et casse", "Aventure exploration", "Thriller", "Horreur", "Polar et enquête", "Drame", "Comédie", "Romance", "Romance ado", "Dystopie ado", "Documentaire", "Stand-up"])
+    assert.ok(TOUS_SOUS_GENRES.includes(g), g);
+  assert.equal(new Set(TOUS_SOUS_GENRES).size, TOUS_SOUS_GENRES.length);
 });

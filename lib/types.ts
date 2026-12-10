@@ -49,13 +49,15 @@ export interface Prefs {
   types: string[];
   aimes: string[]; // sous-genres aimés
   evites: string[]; // sous-genres à éviter
+  /** Sous-genres qu'il a retirés lui-même : la synthèse du tri ne les remet plus. */
+  retires: string[];
   references: string; // œuvres de référence, personnages marquants
   rythme: string; // binge, demi-binge, hebdo, indifférent
   refus: string; // ce qu'il refuse (ex. : pas d'animé japonais en série)
   letterboxd: string; // pseudo Letterboxd, pour synchroniser le flux public
 }
 
-export const PREFS_VIDES: Prefs = { categories: [], types: [], aimes: [], evites: [], references: "", rythme: "indifférent", refus: "", letterboxd: "" };
+export const PREFS_VIDES: Prefs = { categories: [], types: [], aimes: [], evites: [], retires: [], references: "", rythme: "indifférent", refus: "", letterboxd: "" };
 
 export interface Profile {
   texte: string;
