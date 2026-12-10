@@ -63,7 +63,7 @@ function contexte(userId: number): string {
   const journal = listJournal(userId);
   const sansNote = journal.filter((e) => (e.statut === "Vu" || e.statut === "Lu") && e.note === null);
   // Le profil seul (sans la section journal, remplacée par une liste avec les #id).
-  const profil = renderUserContext(profile, []).replace(/\n# Son journal \(titres exacts\)\s*$/, "");
+  const profil = renderUserContext(profile, [], [], journal).replace(/\n# Son journal \(titres exacts\)\s*$/, "");
   return [
     profil,
     "",

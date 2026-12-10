@@ -1,5 +1,6 @@
 import "server-only";
 import { categoriesActives, categoriesRestreintes } from "./prefs";
+import { referencesFiltrees } from "./references";
 import { sectionRefus } from "./refusTexte";
 import type { JournalEntry, Profile, Refus } from "./types";
 
@@ -54,8 +55,9 @@ const SECTIONS: { cat: JournalEntry["categorie"]; titre: string }[] = [
 ];
 
 // Bloc 2 : profil + journal. Change seulement quand l'utilisateur modifie ses données.
-export function renderUserContext(profile: Profile, journal: JournalEntry[], refus: Refus[] = []): string {
+export function renderUserContext(profile: Profile, journal: JournalEntry[], refus: Refus[] = [], journalRefs: JournalEntry[] = journal): string {
   const p = profile.prefs;
+  const refs = referencesFiltrees(p, journalRefs).trim();
   const out = ["# Son profil de goûts"];
   // Partie guidée : ce qu'il a coché lui-même, à respecter strictement.
   const noms = { film: "films", serie: "séries", livre: "lectures (romans, comics, manga, manhwa, BD)" };
@@ -66,7 +68,7 @@ export function renderUserContext(profile: Profile, journal: JournalEntry[], ref
     p.evites.length && `- Sous-genres à éviter : ${p.evites.join(", ")}`,
     p.formats.length && `- Formats préférés : ${p.formats.join(", ")}`,
     p.rythme && p.rythme !== "indifférent" && `- Rythme pour les séries : ${p.rythme}`,
-    p.references.trim() && `- Œuvres et personnages de référence : ${p.references.trim()}`,
+    refs && `- Œuvres et personnages de référence : ${refs}`,
     p.refus.trim() && `- Ce qu'il refuse (à ne jamais proposer) : ${p.refus.trim()}`,
   ].filter(Boolean) as string[];
   if (guide.length) out.push("## Ce qu'il a configuré", ...guide, "");
